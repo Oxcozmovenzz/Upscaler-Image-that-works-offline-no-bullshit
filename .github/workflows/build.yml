@@ -41,24 +41,69 @@ jobs:
           unzip -q /tmp/ncnn.zip -d /tmp/ncnn
           rm -rf app/src/main/cpp/ncnn
           mv /tmp/ncnn/ncnn-*-android-vulkan app/src/main/cpp/ncnn
-      - name: Get the model
+      - name: Get the models
         run: |
-          mkdir -p app/src/main/assets
-          A=app/src/main/assets/realesr-animevideov3-x4
-          C=app/src/main/assets/model_credit.txt
-          if gh release download models -R ${{ github.repository }} -p '*.param' -O $A.param --clobber &&
-             gh release download models -R ${{ github.repository }} -p '*.bin' -O $A.bin --clobber; then
-            echo "Model used: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
-            echo "Model: 4xNomos8kSC by Phhofm, CC BY 4.0, used in NCNN format. https://huggingface.co/Phips/4xNomos8kSC License: https://creativecommons.org/licenses/by/4.0/" > $C
+          D=app/src/main/assets
+          mkdir -p $D
+          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
+          unzip -q /tmp/esrgan.zip -d /tmp/esrgan
+          for e in param bin; do
+            find /tmp/esrgan -name "realesrgan-x4plus.$e" -exec cp {} $D/heavy.$e \;
+          done
+          echo "Fast model: realesr-general-x4v3 from Real-ESRGAN by Xintao Wang et al., converted to NCNN format." > $D/model_credit.txt
+          if gh release download models -R ${{ github.repository }} -p '*.param' -O /tmp/own.param &&
+             gh release download models -R ${{ github.repository }} -p '*.bin' -O /tmp/own.bin; then
+            cp /tmp/own.param $D/heavy.param
+            cp /tmp/own.bin $D/heavy.bin
+            echo "Heavy model: 4xNomos8kSC by Phhofm, CC BY 4.0, used in NCNN format. https://huggingface.co/Phips/4xNomos8kSC License: https://creativecommons.org/licenses/by/4.0/" >> $D/model_credit.txt
+            echo "Heavy model: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
           else
-            gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
-            unzip -q /tmp/esrgan.zip -d /tmp/esrgan
-            find /tmp/esrgan -name 'realesrgan-x4plus.param' -exec cp {} $A.param \;
-            find /tmp/esrgan -name 'realesrgan-x4plus.bin' -exec cp {} $A.bin \;
-            echo "Model used: realesrgan-x4plus (photo model)" >> "$GITHUB_STEP_SUMMARY"
-            echo "Model: realesrgan-x4plus from Real-ESRGAN by Xintao Wang et al." > $C
+            echo "Heavy model: realesrgan-x4plus from Real-ESRGAN by Xintao Wang et al." >> $D/model_credit.txt
+            echo "Heavy model: realesrgan-x4plus" >> "$GITHUB_STEP_SUMMARY"
           fi
-          test -s $A.param && test -s $A.bin
+          for m in heavy; do test -s $D/$m.param && test -s $D/$m.bin; done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Convert the fast photo model
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install pnnx numpy
+          mkdir -p /tmp/fast
+          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesr-general-x4v3.pth' -D /tmp/fast --clobber
+          cat > /tmp/fast/convert.py <<'EOF'
+          import torch, pnnx
+          from torch import nn
+          import torch.nn.functional as F
+
+          class Net(nn.Module):
+              def __init__(self):
+                  super().__init__()
+                  layers = [nn.Conv2d(3, 64, 3, 1, 1), nn.PReLU(64)]
+                  for _ in range(32):
+                      layers += [nn.Conv2d(64, 64, 3, 1, 1), nn.PReLU(64)]
+                  layers.append(nn.Conv2d(64, 48, 3, 1, 1))
+                  self.body = nn.ModuleList(layers)
+                  self.upsampler = nn.PixelShuffle(4)
+
+              def forward(self, x):
+                  out = x
+                  for layer in self.body:
+                      out = layer(out)
+                  return self.upsampler(out) + F.interpolate(x, scale_factor=4.0, mode="nearest")
+
+          net = Net()
+          state = torch.load("realesr-general-x4v3.pth", map_location="cpu", weights_only=True)
+          net.load_state_dict(state["params"], strict=True)
+          net.eval()
+          pnnx.export(net, "fast.pt", (torch.rand(1, 3, 64, 64),), (torch.rand(1, 3, 128, 96),))
+          EOF
+          (cd /tmp/fast && python convert.py)
+          D=app/src/main/assets
+          sed 's/\bin0\b/data/g; s/\bout0\b/output/g' /tmp/fast/fast.ncnn.param > $D/fast.param
+          cp /tmp/fast/fast.ncnn.bin $D/fast.bin
+          test -s $D/fast.param && test -s $D/fast.bin
+          grep -qw data $D/fast.param && grep -qw output $D/fast.param
       - name: Get the licenses
         run: |
           L=app/src/main/assets/licenses.txt
