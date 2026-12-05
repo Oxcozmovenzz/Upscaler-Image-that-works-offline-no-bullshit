@@ -37,8 +37,9 @@ jobs:
           else
             gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
             unzip -q /tmp/esrgan.zip -d /tmp/esrgan
-            find /tmp/esrgan -name 'realesr-animevideov3-x4.*' -exec cp {} app/src/main/assets/ \;
-            echo "Model used: the small default (your models release was not found)" >> "$GITHUB_STEP_SUMMARY"
+            find /tmp/esrgan -name 'realesrgan-x4plus.param' -exec cp {} $A.param \;
+            find /tmp/esrgan -name 'realesrgan-x4plus.bin' -exec cp {} $A.bin \;
+            echo "Model used: realesrgan-x4plus (photo model)" >> "$GITHUB_STEP_SUMMARY"
           fi
           test -s $A.param && test -s $A.bin
       - uses: actions/setup-java@v4
