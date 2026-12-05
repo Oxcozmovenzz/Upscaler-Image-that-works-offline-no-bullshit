@@ -1,23 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- YOUR DESIGN GOES HERE. Restyle freely, but keep the android:id names. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
-    android:orientation="vertical">
+    android:background="#000000">
 
-    <ImageView android:id="@+id/preview" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" />
-    <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100" />
-    <TextView android:id="@+id/message" android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
-    <Button android:id="@+id/pick" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:text="Pick" />
-    <Button android:id="@+id/upscale" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:text="Upscale" />
-    <Button android:id="@+id/cancel" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:text="Cancel" />
-    <Button android:id="@+id/save" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:text="Save" />
-</LinearLayout>
+    <com.example.upscaler.ShapesView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <ImageView android:id="@+id/preview" android:layout_width="match_parent"
+            android:layout_height="0dp" android:layout_weight="1" />
+        <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:max="100" android:progressTint="#00E5FF" />
+        <TextView android:id="@+id/message" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center"
+            android:textColor="#FFFFFF" />
+        <Button android:id="@+id/pick" android:layout_width="match_parent"
+            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Choose photo" />
+        <Button android:id="@+id/upscale" android:layout_width="match_parent"
+            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Upscale 4x" />
+        <Button android:id="@+id/cancel" android:layout_width="match_parent"
+            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Cancel" />
+        <Button android:id="@+id/save" android:layout_width="match_parent"
+            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Save to gallery" />
+    </LinearLayout>
+</FrameLayout>
