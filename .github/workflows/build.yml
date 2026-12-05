@@ -21,16 +21,26 @@ jobs:
             git commit -m "Unpack project"
             git push
           fi
-      - name: Download NCNN and the model
+      - name: Download NCNN
         run: |
-          gh release download -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
+          gh release download 20250503 -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
           unzip -q /tmp/ncnn.zip -d /tmp/ncnn
+          rm -rf app/src/main/cpp/ncnn
           mv /tmp/ncnn/ncnn-*-android-vulkan app/src/main/cpp/ncnn
-                    gh release download 20250503 -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
-          unzip -q /tmp/esrgan.zip -d /tmp/esrgan
+      - name: Get the model
+        run: |
           mkdir -p app/src/main/assets
-          find /tmp/esrgan -name 'realesr-animevideov3-x4.*' -exec cp {} app/src/main/assets/ \;
-          test -f app/src/main/assets/realesr-animevideov3-x4.bin
+          A=app/src/main/assets/realesr-animevideov3-x4
+          if gh release download models -R ${{ github.repository }} -p '*.param' -O $A.param --clobber &&
+             gh release download models -R ${{ github.repository }} -p '*.bin' -O $A.bin --clobber; then
+            echo "Model used: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
+            unzip -q /tmp/esrgan.zip -d /tmp/esrgan
+            find /tmp/esrgan -name 'realesr-animevideov3-x4.*' -exec cp {} app/src/main/assets/ \;
+            echo "Model used: the small default (your models release was not found)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          test -s $A.param && test -s $A.bin
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -54,4 +64,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: upscaler-apk
-          path: app/build/outputs/apk/debug/app-debug.apk in
+          path: app/build/outputs/apk/debug/app-debug.apk
