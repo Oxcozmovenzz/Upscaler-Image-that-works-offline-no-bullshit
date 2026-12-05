@@ -21,6 +21,20 @@ jobs:
             git commit -m "Unpack project"
             git push
           fi
+      - name: Rename package
+        run: |
+          if grep -rqE 'com[._]example[._]upscaler' app/build.gradle.kts app/src/main; then
+            grep -rlE 'com[._]example[._]upscaler' app/build.gradle.kts app/src/main | xargs sed -i 's/com\.example\.upscaler/com.oxvenzz.upscaleroffs/g; s/com_example_upscaler/com_oxvenzz_upscaleroffs/g'
+            if [ -d app/src/main/java/com/example/upscaler ]; then
+              mkdir -p app/src/main/java/com/oxvenzz/upscaleroffs
+              mv app/src/main/java/com/example/upscaler/* app/src/main/java/com/oxvenzz/upscaleroffs/
+            fi
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -A app
+            git commit -m "Rename package"
+            git push
+          fi
       - name: Download NCNN
         run: |
           gh release download 20250503 -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
