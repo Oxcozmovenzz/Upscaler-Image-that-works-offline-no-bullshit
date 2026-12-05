@@ -1,5 +1,6 @@
 package com.oxvenzz.upscaleroffs
 
+import android.app.AlertDialog
 import android.os.Bundle
 import android.view.View
 import android.widget.*
@@ -27,6 +28,21 @@ class MainActivity : ComponentActivity() {
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
 
+        findViewById<View>(R.id.menu).setOnClickListener { anchor ->
+            val popup = PopupMenu(this, anchor)
+            popup.menu.add("About")
+            popup.menu.add("Licenses")
+            popup.setOnMenuItemClickListener { item ->
+                if (item.title == "About") {
+                    show("About", "Upscaler\nOffline 4x image upscaler\n\nDeveloper: Oxcozmovenzz")
+                } else {
+                    show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
+                }
+                true
+            }
+            popup.show()
+        }
+
         pick.setOnClickListener {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
@@ -45,5 +61,14 @@ class MainActivity : ComponentActivity() {
                 save.isEnabled = !s.busy && s.output != null
             }
         }
+    }
+
+    private fun asset(name: String): String =
+        runCatching { assets.open(name).bufferedReader().use { it.readText() } }
+            .getOrDefault("Not available")
+
+    private fun show(title: String, text: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(text)
+            .setPositiveButton("Close", null).show()
     }
 }
