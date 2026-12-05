@@ -27,6 +27,13 @@ class MainActivity : ComponentActivity() {
         val upscale = findViewById<View>(R.id.upscale)
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
+        val choices = listOf(R.id.fast to "fast", R.id.heavy to "heavy")
+            .map { (id, name) -> findViewById<RadioButton>(id) to name }
+
+        choices.forEach { (button, name) ->
+            button.isChecked = model.modelName == name
+            button.setOnClickListener { model.modelName = name }
+        }
 
         findViewById<View>(R.id.menu).setOnClickListener { anchor ->
             val popup = PopupMenu(this, anchor)
@@ -54,7 +61,8 @@ class MainActivity : ComponentActivity() {
             model.state.collect { s ->
                 preview.setImageBitmap(s.output ?: s.input)
                 progress.progress = (s.progress * 100).toInt()
-                message.text = s.message ?: ""
+                message.text = s.message ?: if (s.busy) "Working... ${(s.progress * 100).toInt()}%" else ""
+                choices.forEach { (button, _) -> button.isEnabled = !s.busy }
                 pick.isEnabled = !s.busy
                 upscale.isEnabled = !s.busy && s.input != null
                 cancel.isEnabled = s.busy

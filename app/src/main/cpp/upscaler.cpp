@@ -2,6 +2,7 @@
 #include <android/asset_manager_jni.h>
 #include <android/bitmap.h>
 #include <algorithm>
+#include <string>
 #include <vector>
 #include "gpu.h"
 #include "net.h"
@@ -10,11 +11,15 @@ static ncnn::Net net;
 static const int SCALE = 4, TILE = 128, PAD = 10;
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets) {
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets, jstring name) {
     AAssetManager* mgr = AAssetManager_fromJava(env, assets);
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string base(chars);
+    env->ReleaseStringUTFChars(name, chars);
+    net.clear();
     net.opt.use_vulkan_compute = ncnn::get_gpu_count() > 0;
-    return net.load_param(mgr, "realesr-animevideov3-x4.param") == 0 &&
-           net.load_model(mgr, "realesr-animevideov3-x4.bin") == 0;
+    return net.load_param(mgr, (base + ".param").c_str()) == 0 &&
+           net.load_model(mgr, (base + ".bin").c_str()) == 0;
 }
 
 // Returns 0 = ok, 1 = cancelled, 2 = failed

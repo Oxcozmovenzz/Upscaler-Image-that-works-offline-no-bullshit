@@ -11,6 +11,6 @@ fun interface Progress {
 
 object NativeUpscaler {
     init { System.loadLibrary("upscaler") }
-    external fun load(assets: AssetManager): Boolean
+    external fun load(assets: AssetManager, name: String): Boolean
     external fun process(src: Bitmap, dst: Bitmap, progress: Progress): Int
 }

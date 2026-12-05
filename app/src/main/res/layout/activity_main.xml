@@ -27,20 +27,34 @@
         <TextView android:id="@+id/message" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:gravity="center"
             android:textColor="#FFFFFF" />
+        <RadioGroup android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+            <RadioButton android:id="@+id/fast" android:layout_width="0dp"
+                android:layout_height="48dp" android:layout_weight="1"
+                android:textColor="#FFFFFF" android:buttonTint="#00E5FF"
+                android:text="Fast" />
+            <RadioButton android:id="@+id/heavy" android:layout_width="0dp"
+                android:layout_height="48dp" android:layout_weight="1"
+                android:textColor="#FFFFFF" android:buttonTint="#00E5FF"
+                android:text="Heavy" />
+        </RadioGroup>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#BBBBBB" android:textSize="12sp"
+            android:text="For real photos and 3D game images. Fast: quicker, less detail. Heavy: more detail, much slower. Processing time depends on your phone (processor, graphics chip, memory) and the image size." />
         <Button android:id="@+id/pick" android:layout_width="match_parent"
-            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Choose photo" />
         <Button android:id="@+id/upscale" android:layout_width="match_parent"
-            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Upscale 4x" />
         <Button android:id="@+id/cancel" android:layout_width="match_parent"
-            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Cancel" />
         <Button android:id="@+id/save" android:layout_width="match_parent"
-            android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Save to gallery" />
     </LinearLayout>

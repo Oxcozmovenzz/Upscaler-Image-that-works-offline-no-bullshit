@@ -20,12 +20,13 @@ data class UpscaleState(
 )
 
 private val engineLock = Mutex()
-private var loaded = false
+private var loadedName: String? = null
 
 class UpscaleViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UpscaleState())
     val state = _state.asStateFlow()
     private var job: Job? = null
+    var modelName = "fast" // fast or heavy
 
     fun pick(uri: Uri) = task {
         _state.value = UpscaleState(busy = true)
@@ -37,8 +38,14 @@ class UpscaleViewModel(app: Application) : AndroidViewModel(app) {
         val src = _state.value.input ?: return@task
         _state.value = _state.value.copy(busy = true, progress = 0f, output = null, message = null)
         engineLock.withLock {
-            if (!loaded) loaded = NativeUpscaler.load(getApplication<Application>().assets)
-            check(loaded) { "Model files could not be loaded" }
+            val name = modelName
+            if (loadedName != name) {
+                loadedName = null
+                check(NativeUpscaler.load(getApplication<Application>().assets, name)) {
+                    "Model files could not be loaded"
+                }
+                loadedName = name
+            }
             val dst = Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
             val context = currentCoroutineContext()
             val result = NativeUpscaler.process(src, dst) { done, total ->
