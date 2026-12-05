@@ -1,0 +1,49 @@
+package com.example.upscaler
+
+import android.os.Bundle
+import android.view.View
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val model: UpscaleViewModel by viewModels()
+    private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.pick(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        val preview = findViewById<ImageView>(R.id.preview)
+        val progress = findViewById<ProgressBar>(R.id.progress)
+        val message = findViewById<TextView>(R.id.message)
+        val pick = findViewById<View>(R.id.pick)
+        val upscale = findViewById<View>(R.id.upscale)
+        val cancel = findViewById<View>(R.id.cancel)
+        val save = findViewById<View>(R.id.save)
+
+        pick.setOnClickListener {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        upscale.setOnClickListener { model.upscale() }
+        cancel.setOnClickListener { model.cancel() }
+        save.setOnClickListener { model.save() }
+
+        lifecycleScope.launch {
+            model.state.collect { s ->
+                preview.setImageBitmap(s.output ?: s.input)
+                progress.progress = (s.progress * 100).toInt()
+                message.text = s.message ?: ""
+                pick.isEnabled = !s.busy
+                upscale.isEnabled = !s.busy && s.input != null
+                cancel.isEnabled = s.busy
+                save.isEnabled = !s.busy && s.output != null
+            }
+        }
+    }
+}
