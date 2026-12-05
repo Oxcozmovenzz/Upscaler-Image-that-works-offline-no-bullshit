@@ -26,7 +26,7 @@ jobs:
           gh release download -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
           unzip -q /tmp/ncnn.zip -d /tmp/ncnn
           mv /tmp/ncnn/ncnn-*-android-vulkan app/src/main/cpp/ncnn
-          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
+                    gh release download 20250503 -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
           unzip -q /tmp/esrgan.zip -d /tmp/esrgan
           mkdir -p app/src/main/assets
           find /tmp/esrgan -name 'realesr-animevideov3-x4.*' -exec cp {} app/src/main/assets/ \;
