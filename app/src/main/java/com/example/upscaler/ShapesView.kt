@@ -1,4 +1,4 @@
-package com.oxvenzz.upscaleroffs
+package com.example.upscaler
 
 import android.content.Context
 import android.graphics.*
