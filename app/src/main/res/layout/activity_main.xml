@@ -15,6 +15,10 @@
         android:orientation="vertical"
         android:padding="16dp">
 
+        <TextView android:id="@+id/menu" android:layout_width="48dp"
+            android:layout_height="48dp" android:layout_gravity="end"
+            android:gravity="center" android:text="⋮"
+            android:textSize="28sp" android:textColor="#FFFFFF" />
         <ImageView android:id="@+id/preview" android:layout_width="match_parent"
             android:layout_height="0dp" android:layout_weight="1" />
         <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
