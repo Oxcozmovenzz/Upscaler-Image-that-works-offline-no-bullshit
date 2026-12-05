@@ -1,0 +1,45 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project.zip into the repository (first run)
+        run: |
+          if [ -f project.zip ]; then
+            unzip -o project.zip && rm project.zip
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -A
+            git commit -m "Unpack project"
+            git push
+          fi
+      - name: Download NCNN and the model
+        run: |
+          gh release download -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
+          unzip -q /tmp/ncnn.zip -d /tmp/ncnn
+          mv /tmp/ncnn/ncnn-*-android-vulkan app/src/main/cpp/ncnn
+          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
+          unzip -q /tmp/esrgan.zip -d /tmp/esrgan
+          mkdir -p app/src/main/assets
+          find /tmp/esrgan -name 'realesr-animevideov3-x4.*' -exec cp {} app/src/main/assets/ \;
+          test -f app/src/main/assets/realesr-animevideov3-x4.bin
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upscaler-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
