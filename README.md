@@ -9,8 +9,8 @@
 ---
 
 ### 🛠️ Project Credits
-* **Development:** `Oxcozmovenzz`
-* **Testing:** `Oxcozmovenzz`
+* **Developer:** `Oxcozmovenzz`
+* **Tester:** `Oxcozmovenzz`
 
 ---
 
