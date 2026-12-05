@@ -1,4 +1,4 @@
-package com.example.upscaler
+package com.oxvenzz.upscaleroffs
 
 import android.os.Bundle
 import android.view.View

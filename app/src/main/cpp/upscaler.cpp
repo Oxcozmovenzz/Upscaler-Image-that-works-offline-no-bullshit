@@ -10,7 +10,7 @@ static ncnn::Net net;
 static const int SCALE = 4, TILE = 128, PAD = 10;
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_example_upscaler_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets) {
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets) {
     AAssetManager* mgr = AAssetManager_fromJava(env, assets);
     net.opt.use_vulkan_compute = ncnn::get_gpu_count() > 0;
     return net.load_param(mgr, "realesr-animevideov3-x4.param") == 0 &&
@@ -19,7 +19,7 @@ Java_com_example_upscaler_NativeUpscaler_load(JNIEnv* env, jobject, jobject asse
 
 // Returns 0 = ok, 1 = cancelled, 2 = failed
 extern "C" JNIEXPORT jint JNICALL
-Java_com_example_upscaler_NativeUpscaler_process(JNIEnv* env, jobject, jobject src, jobject dst, jobject progress) {
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobject src, jobject dst, jobject progress) {
     AndroidBitmapInfo in, out;
     if (AndroidBitmap_getInfo(env, src, &in) != 0 || AndroidBitmap_getInfo(env, dst, &out) != 0) return 2;
     if (in.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || out.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return 2;

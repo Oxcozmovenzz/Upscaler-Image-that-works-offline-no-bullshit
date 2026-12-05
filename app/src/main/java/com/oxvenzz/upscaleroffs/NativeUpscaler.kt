@@ -1,4 +1,4 @@
-package com.example.upscaler
+package com.oxvenzz.upscaleroffs
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap

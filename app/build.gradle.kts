@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.example.upscaler"
+    namespace = "com.oxvenzz.upscaleroffs"
     compileSdk = 35
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = "com.example.upscaler"
+        applicationId = "com.oxvenzz.upscaleroffs"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
