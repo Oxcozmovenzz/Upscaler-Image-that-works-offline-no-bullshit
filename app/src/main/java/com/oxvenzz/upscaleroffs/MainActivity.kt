@@ -1,8 +1,13 @@
 package com.oxvenzz.upscaleroffs
 
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,42 +25,51 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        val shapes = findViewById<ShapesView>(R.id.shapes)
         val preview = findViewById<ImageView>(R.id.preview)
         val progress = findViewById<ProgressBar>(R.id.progress)
         val message = findViewById<TextView>(R.id.message)
+        val group = findViewById<RadioGroup>(R.id.models)
         val pick = findViewById<View>(R.id.pick)
         val upscale = findViewById<View>(R.id.upscale)
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
-        val choices = listOf(R.id.fast to "fast", R.id.heavy to "heavy")
-            .map { (id, name) -> findViewById<RadioButton>(id) to name }
 
+        val installed = assets.list("")?.toSet() ?: emptySet()
+        val ids = mapOf("fast" to R.id.fast, "medium" to R.id.medium,
+            "heavy" to R.id.heavy, "ultra" to R.id.ultra)
+        val choices = ids.map { (name, id) -> findViewById<RadioButton>(id) to name }
+        group.check(ids.getValue(model.modelName))
         choices.forEach { (button, name) ->
-            button.isChecked = model.modelName == name
-            button.setOnClickListener { model.modelName = name }
-        }
-
-        findViewById<View>(R.id.menu).setOnClickListener { anchor ->
-            val popup = PopupMenu(this, anchor)
-            popup.menu.add("About")
-            popup.menu.add("Licenses")
-            popup.setOnMenuItemClickListener { item ->
-                if (item.title == "About") {
-                    show("About", "Upscaler\nOffline 4x image upscaler\n\nDeveloper: Oxcozmovenzz")
+            val available = "$name.param" in installed
+            button.alpha = if (available) 1f else 0.4f
+            button.setOnClickListener {
+                shapes.celebrate()
+                if (available) {
+                    model.modelName = name
                 } else {
-                    show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
+                    group.check(ids.getValue(model.modelName))
+                    Toast.makeText(this, "This model has not been added yet", Toast.LENGTH_SHORT).show()
                 }
-                true
             }
-            popup.show()
         }
 
-        pick.setOnClickListener {
+        fun onTap(view: View, action: () -> Unit) {
+            view.setOnClickListener {
+                shapes.celebrate()
+                view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).withEndAction {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                }.start()
+                action()
+            }
+        }
+        onTap(pick) {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
-        upscale.setOnClickListener { model.upscale() }
-        cancel.setOnClickListener { model.cancel() }
-        save.setOnClickListener { model.save() }
+        onTap(upscale) { model.upscale() }
+        onTap(cancel) { model.cancel() }
+        onTap(save) { model.save() }
+        onTap(findViewById(R.id.menu)) { showMenu() }
 
         lifecycleScope.launch {
             model.state.collect { s ->
@@ -71,12 +85,56 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun showMenu() {
+        val dialog = Dialog(this)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.sheet)
+            setPadding(dp(20), dp(16), dp(20), dp(28))
+        }
+        fun row(label: String, action: () -> Unit) {
+            val view = TextView(this).apply {
+                text = label
+                textSize = 17f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(18), 0, dp(18), 0)
+                setBackgroundResource(R.drawable.chip)
+                setOnClickListener { dialog.dismiss(); action() }
+            }
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
+            params.topMargin = dp(10)
+            sheet.addView(view, params)
+        }
+        row("ℹ️   About") {
+            show("About", "Upscaler\nOffline 4x image upscaler\n\nDeveloper: Oxcozmovenzz")
+        }
+        row("📄   Licenses") {
+            show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
+        }
+        row("⚡   Which model?") {
+            show("Models", "Fast: quickest, less detail.\nHeavy: more detail, much slower.\n" +
+                "Medium and Ultra: available when added by the developer.\n\n" +
+                "Processing time depends on your phone and the image size.")
+        }
+        dialog.setContentView(sheet)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            attributes.windowAnimations = android.R.style.Animation_InputMethod
+        }
+        dialog.show()
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
     private fun asset(name: String): String =
         runCatching { assets.open(name).bufferedReader().use { it.readText() } }
             .getOrDefault("Not available")
 
     private fun show(title: String, text: String) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(text)
-            .setPositiveButton("Close", null).show()
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(title).setMessage(text).setPositiveButton("Close", null).show()
     }
 }

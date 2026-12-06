@@ -4,7 +4,7 @@
     android:layout_height="match_parent"
     android:background="#000000">
 
-    <com.oxvenzz.upscaleroffs.ShapesView
+    <com.oxvenzz.upscaleroffs.ShapesView android:id="@+id/shapes"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
@@ -15,10 +15,11 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <TextView android:id="@+id/menu" android:layout_width="48dp"
-            android:layout_height="48dp" android:layout_gravity="end"
-            android:gravity="center" android:text="⋮"
-            android:textSize="28sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/menu" android:layout_width="wrap_content"
+            android:layout_height="40dp" android:layout_gravity="end"
+            android:gravity="center" android:paddingLeft="18dp" android:paddingRight="18dp"
+            android:background="@drawable/chip" android:text="☰  Menu"
+            android:textSize="15sp" android:textColor="#FFFFFF" />
         <ImageView android:id="@+id/preview" android:layout_width="match_parent"
             android:layout_height="0dp" android:layout_weight="1" />
         <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
@@ -27,20 +28,32 @@
         <TextView android:id="@+id/message" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:gravity="center"
             android:textColor="#FFFFFF" />
-        <RadioGroup android:layout_width="match_parent"
+        <RadioGroup android:id="@+id/models" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="horizontal">
             <RadioButton android:id="@+id/fast" android:layout_width="0dp"
-                android:layout_height="48dp" android:layout_weight="1"
-                android:textColor="#FFFFFF" android:buttonTint="#00E5FF"
-                android:text="Fast" />
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Fast" />
+            <RadioButton android:id="@+id/medium" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Medium" />
             <RadioButton android:id="@+id/heavy" android:layout_width="0dp"
-                android:layout_height="48dp" android:layout_weight="1"
-                android:textColor="#FFFFFF" android:buttonTint="#00E5FF"
-                android:text="Heavy" />
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Heavy" />
+            <RadioButton android:id="@+id/ultra" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Ultra" />
         </RadioGroup>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:textColor="#BBBBBB" android:textSize="12sp"
-            android:text="For real photos and 3D game images. Fast: quicker, less detail. Heavy: more detail, much slower. Processing time depends on your phone (processor, graphics chip, memory) and the image size." />
+            android:textColor="#BBBBBB" android:textSize="12sp" android:gravity="center"
+            android:text="Processing time depends on your phone (processor, graphics chip, memory) and the image size." />
         <Button android:id="@+id/pick" android:layout_width="match_parent"
             android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
@@ -49,13 +62,18 @@
             android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Upscale 4x" />
-        <Button android:id="@+id/cancel" android:layout_width="match_parent"
+        <LinearLayout android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/cancel" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="52dp" android:layout_marginTop="8dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Cancel" />
-        <Button android:id="@+id/save" android:layout_width="match_parent"
+        <Button android:id="@+id/save" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="52dp" android:layout_marginTop="8dp"
+            android:layout_marginStart="6dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
-            android:text="Save to gallery" />
+            android:text="Save" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>
