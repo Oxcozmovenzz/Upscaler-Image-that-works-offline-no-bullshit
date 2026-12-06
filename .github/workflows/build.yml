@@ -127,7 +127,10 @@ jobs:
 
 
           class Graph:
-              def __init__(self, convs):
+              def __init__(self, convs, fp16=True, eltwise=False):
+                  self.fp16 = fp16
+                  self.eltwise = eltwise
+                  self.marks = {}
                   self.convs = iter(convs)
                   self.lines = []
                   self.names = set()
@@ -161,9 +164,13 @@ jobs:
                   out = out or self.new()
                   self.emit("Convolution", [x], [out],
                             f"0={o} 1={kw} 11={kh} 4={kh // 2} 5=1 6={w.size}")
-                  raw = w.astype("<f2").tobytes()
-                  raw += b"\0" * (-len(raw) % 4)
-                  self.bin += struct.pack("<I", 0x01306B47) + raw + b.astype("<f4").tobytes()
+                  if self.fp16:
+                      raw = w.astype("<f2").tobytes()
+                      raw += b"\0" * (-len(raw) % 4)
+                      self.bin += struct.pack("<I", 0x01306B47) + raw
+                  else:
+                      self.bin += struct.pack("<I", 0) + w.astype("<f4").tobytes()
+                  self.bin += b.astype("<f4").tobytes()
                   return out
 
               def lrelu(self, x):
@@ -171,9 +178,15 @@ jobs:
                   self.emit("ReLU", [x], [out], "0=0.200000")
                   return out
 
-              def scale(self, x):
+              def scale_add(self, x, skip):
+                  """skip + 0.2 * x"""
                   out = self.new()
-                  self.emit("BinaryOp", [x], [out], "0=2 1=1 2=0.200000")
+                  if self.eltwise:
+                      self.emit("Eltwise", [x, skip], [out], "0=1 -23301=2,0.200000,1.000000")
+                      return out
+                  scaled = self.new()
+                  self.emit("BinaryOp", [x], [scaled], "0=2 1=1 2=0.200000")
+                  self.emit("BinaryOp", [scaled, skip], [out], "0=0")
                   return out
 
               def add(self, a, b):
@@ -201,21 +214,29 @@ jobs:
                   f3 = self.fan(x3, 2)
                   x4 = self.lrelu(self.conv(self.cat([xs[3], f1[2], f2[1], f3[0]])))
                   x5 = self.conv(self.cat([xs[4], f1[3], f2[2], f3[1], x4]))
-                  return self.add(self.scale(x5), xs[5])
+                  out = self.scale_add(x5, xs[5])
+                  self.marks.setdefault("rdb1", out)
+                  return out
 
               def rrdb(self, x):
                   xs = self.fan(x, 2)
                   y = self.rdb(self.rdb(self.rdb(xs[0])))
-                  return self.add(self.scale(y), xs[1])
+                  out = self.scale_add(y, xs[1])
+                  self.marks.setdefault("rrdb1", out)
+                  return out
 
               def build(self, nb):
                   f0 = self.conv("data")
+                  self.marks["first"] = f0
                   keep, y = self.fan(f0, 2)
                   for _ in range(nb):
                       y = self.rrdb(y)
                   f = self.add(keep, self.conv(y))
+                  self.marks["trunk"] = f
                   f = self.lrelu(self.conv(self.up(f)))
+                  self.marks["up1"] = f
                   f = self.lrelu(self.conv(self.up(f)))
+                  self.marks["up2"] = f
                   f = self.lrelu(self.conv(f))
                   self.conv(f, out="output")
                   rest = next(self.convs, None)
@@ -225,11 +246,64 @@ jobs:
                   return param, bytes(self.bin)
 
 
-          def build_ncnn(convs):
+          def build_ncnn(convs, fp16=True, eltwise=False):
               n = len(convs)
               if n < 21 or (n - 6) % 15 != 0:
                   raise ValueError(f"not an ESRGAN-style network ({n} conv layers)")
-              return Graph(convs).build((n - 6) // 15)
+              graph = Graph(convs, fp16, eltwise)
+              param, blob = graph.build((n - 6) // 15)
+              return param, blob, graph.marks
+
+
+          def reference(convs, x):
+              """The same network written with plain PyTorch, to tell which part is wrong."""
+              import torch
+              import torch.nn.functional as F
+              it = iter(convs)
+
+              def cv(t):
+                  w, b = next(it)
+                  return F.conv2d(t, torch.from_numpy(w), torch.from_numpy(b), padding=w.shape[2] // 2)
+
+              def lr(t):
+                  return F.leaky_relu(t, 0.2)
+
+              marks = {}
+
+              def rdb(t):
+                  x1 = lr(cv(t))
+                  x2 = lr(cv(torch.cat([t, x1], 1)))
+                  x3 = lr(cv(torch.cat([t, x1, x2], 1)))
+                  x4 = lr(cv(torch.cat([t, x1, x2, x3], 1)))
+                  x5 = cv(torch.cat([t, x1, x2, x3, x4], 1))
+                  out = x5 * 0.2 + t
+                  marks.setdefault("rdb1", out)
+                  return out
+
+              def rrdb(t):
+                  out = rdb(rdb(rdb(t))) * 0.2 + t
+                  marks.setdefault("rrdb1", out)
+                  return out
+
+              nb = (len(convs) - 6) // 15
+              with torch.no_grad():
+                  f0 = cv(x)
+                  marks["first"] = f0
+                  y = f0
+                  for _ in range(nb):
+                      y = rrdb(y)
+                  f = f0 + cv(y)
+                  marks["trunk"] = f
+                  f = lr(cv(F.interpolate(f, scale_factor=2, mode="nearest")))
+                  marks["up1"] = f
+                  f = lr(cv(F.interpolate(f, scale_factor=2, mode="nearest")))
+                  marks["up2"] = f
+                  out = cv(lr(cv(f)))
+              return out, marks
+
+
+          def rel(a, b):
+              return float(np.abs(a - b).max() / (np.abs(b).max() + 1e-6))
 
 
           def convert(path, slot, assets):
@@ -249,39 +323,60 @@ jobs:
                       b = (m.bias.detach().cpu().numpy() if m.bias is not None
                            else np.zeros(w.shape[0])).astype("<f4")
                       convs.append((w, b))
-              try:
-                  param, blob = build_ncnn(convs)
-              except ValueError as err:
-                  sys.exit(f"{err} (architecture: {info.architecture.name})")
-              with open(f"{slot}.param", "w") as f:
-                  f.write(param)
-              with open(f"{slot}.bin", "wb") as f:
-                  f.write(blob)
-
-              # check against the original model
               torch.manual_seed(0)
               x = torch.rand(1, 3, 40, 40)
               with torch.no_grad():
                   want = model(x)[0].numpy()
-              net = ncnn.Net()
-              net.opt.use_vulkan_compute = False
-              net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
-              if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
-                  sys.exit("NCNN could not load the converted model")
-              ex = net.create_extractor()
-              ex.input("data", ncnn.Mat(x[0].numpy().copy()))
-              code, out = ex.extract("output")
-              if code != 0:
-                  sys.exit("NCNN could not run the converted model")
-              got = np.array(out)
-              if got.shape != want.shape:
-                  sys.exit(f"output shape {got.shape} differs from {want.shape}")
-              error = float(np.abs(got - want).max() / (np.abs(want).max() + 1e-6))
-              print(f"architecture: {info.architecture.name}, relative error {error:.5f}")
-              if not error < 0.03:
-                  sys.exit("converted model does not match the original, so it was not added")
-              os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
-              os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+              ref, ref_marks = reference(convs, x)
+              structure = rel(ref[0].numpy(), want)
+              print(f"architecture: {info.architecture.name}, layers: {len(convs)}, "
+                    f"plain PyTorch copy vs original: {structure:.5f}")
+              if not structure < 0.01:
+                  print("first layers (out, in):", [tuple(w.shape[:2]) for w, _ in convs[:12]])
+                  sys.exit("the layer order of this model is not what the converter expects")
+
+              for fp16 in (True, False):
+                  for eltwise in (False, True):
+                      try:
+                          param, blob, marks = build_ncnn(convs, fp16, eltwise)
+                      except ValueError as err:
+                          sys.exit(f"{err} (architecture: {info.architecture.name})")
+                      with open(f"{slot}.param", "w") as f:
+                          f.write(param)
+                      with open(f"{slot}.bin", "wb") as f:
+                          f.write(blob)
+                      label = f"variant fp16={fp16} eltwise={eltwise}"
+                      net = ncnn.Net()
+                      net.opt.use_vulkan_compute = False
+                      net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
+                      if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
+                          print(label, ": NCNN could not load it")
+                          continue
+                      ex = net.create_extractor()
+                      ex.input("data", ncnn.Mat(x[0].numpy().copy()))
+                      code, out = ex.extract("output")
+                      if code != 0:
+                          print(label, ": NCNN could not run it")
+                          continue
+                      got = np.array(out)
+                      if got.shape != want.shape:
+                          print(label, f": output shape {got.shape} differs from {want.shape}")
+                          continue
+                      error = rel(got, want)
+                      print(f"{label}: error {error:.5f}")
+                      if error < 0.03:
+                          os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
+                          os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+                          print("added with", label)
+                          return
+                      for name, blob_name in marks.items():
+                          ex2 = net.create_extractor()
+                          ex2.set_light_mode(False)
+                          ex2.input("data", ncnn.Mat(x[0].numpy().copy()))
+                          code, part = ex2.extract(blob_name)
+                          if code == 0:
+                              print(f"   stage {name}: {rel(np.array(part), ref_marks[name][0].numpy()):.5f}")
+              sys.exit("converted model does not match the original, so it was not added")
 
 
           def main():
