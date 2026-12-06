@@ -104,6 +104,11 @@ jobs:
           cp /tmp/fast/fast.ncnn.bin $D/fast.bin
           test -s $D/fast.param && test -s $D/fast.bin
           grep -qw data $D/fast.param && grep -qw output $D/fast.param
+      - name: Add your own models
+        run: |
+          pip install torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install spandrel
+          python tools/convert_models.py
       - name: Get the licenses
         run: |
           L=app/src/main/assets/licenses.txt
