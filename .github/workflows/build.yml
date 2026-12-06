@@ -110,7 +110,212 @@ jobs:
         run: |
           pip install torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install spandrel ncnn
-          python tools/convert_models.py
+          cat > /tmp/convert_models.py <<'PYEOF'
+          """Converts fast/medium/heavy/ultra .pth files (ESRGAN / Real-ESRGAN style, 4x) to NCNN.
+
+          It writes the NCNN graph itself and copies the weights in, then checks the result
+          against the original PyTorch model. A model that does not match is NOT added.
+          """
+          import os
+          import struct
+          import subprocess
+          import sys
+
+          import numpy as np
+
+          SLOTS = ("fast", "medium", "heavy", "ultra")
+
+
+          class Graph:
+              def __init__(self, convs):
+                  self.convs = iter(convs)
+                  self.lines = []
+                  self.names = set()
+                  self.count = 0
+                  self.blob_id = 0
+                  self.bin = bytearray()
+                  self.emit("Input", [], ["data"])
+
+              def new(self):
+                  self.blob_id += 1
+                  return f"b{self.blob_id}"
+
+              def emit(self, kind, ins, outs, params=""):
+                  self.count += 1
+                  self.names.update(ins + outs)
+                  parts = [kind, f"{kind.lower()}_{self.count}", str(len(ins)), str(len(outs)), *ins, *outs]
+                  if params:
+                      parts.append(params)
+                  self.lines.append(" ".join(parts))
+
+              def fan(self, x, k):
+                  if k == 1:
+                      return [x]
+                  outs = [self.new() for _ in range(k)]
+                  self.emit("Split", [x], outs)
+                  return outs
+
+              def conv(self, x, out=None):
+                  w, b = next(self.convs)
+                  o, _, kh, kw = w.shape
+                  out = out or self.new()
+                  self.emit("Convolution", [x], [out],
+                            f"0={o} 1={kw} 11={kh} 4={kh // 2} 5=1 6={w.size}")
+                  raw = w.astype("<f2").tobytes()
+                  raw += b"\0" * (-len(raw) % 4)
+                  self.bin += struct.pack("<I", 0x01306B47) + raw + b.astype("<f4").tobytes()
+                  return out
+
+              def lrelu(self, x):
+                  out = self.new()
+                  self.emit("ReLU", [x], [out], "0=0.200000")
+                  return out
+
+              def scale(self, x):
+                  out = self.new()
+                  self.emit("BinaryOp", [x], [out], "0=2 1=1 2=0.200000")
+                  return out
+
+              def add(self, a, b):
+                  out = self.new()
+                  self.emit("BinaryOp", [a, b], [out], "0=0")
+                  return out
+
+              def cat(self, xs):
+                  out = self.new()
+                  self.emit("Concat", xs, [out], "0=0")
+                  return out
+
+              def up(self, x):
+                  out = self.new()
+                  self.emit("Interp", [x], [out], "0=1 1=2.000000 2=2.000000")
+                  return out
+
+              def rdb(self, x):
+                  xs = self.fan(x, 6)
+                  x1 = self.lrelu(self.conv(xs[0]))
+                  f1 = self.fan(x1, 4)
+                  x2 = self.lrelu(self.conv(self.cat([xs[1], f1[0]])))
+                  f2 = self.fan(x2, 3)
+                  x3 = self.lrelu(self.conv(self.cat([xs[2], f1[1], f2[0]])))
+                  f3 = self.fan(x3, 2)
+                  x4 = self.lrelu(self.conv(self.cat([xs[3], f1[2], f2[1], f3[0]])))
+                  x5 = self.conv(self.cat([xs[4], f1[3], f2[2], f3[1], x4]))
+                  return self.add(self.scale(x5), xs[5])
+
+              def rrdb(self, x):
+                  xs = self.fan(x, 2)
+                  y = self.rdb(self.rdb(self.rdb(xs[0])))
+                  return self.add(self.scale(y), xs[1])
+
+              def build(self, nb):
+                  f0 = self.conv("data")
+                  keep, y = self.fan(f0, 2)
+                  for _ in range(nb):
+                      y = self.rrdb(y)
+                  f = self.add(keep, self.conv(y))
+                  f = self.lrelu(self.conv(self.up(f)))
+                  f = self.lrelu(self.conv(self.up(f)))
+                  f = self.lrelu(self.conv(f))
+                  self.conv(f, out="output")
+                  rest = next(self.convs, None)
+                  if rest is not None:
+                      raise ValueError("model has more layers than an ESRGAN network")
+                  param = "7767517\n%d %d\n" % (len(self.lines), len(self.names)) + "\n".join(self.lines) + "\n"
+                  return param, bytes(self.bin)
+
+
+          def build_ncnn(convs):
+              n = len(convs)
+              if n < 21 or (n - 6) % 15 != 0:
+                  raise ValueError(f"not an ESRGAN-style network ({n} conv layers)")
+              return Graph(convs).build((n - 6) // 15)
+
+
+          def convert(path, slot, assets):
+              """Runs in its own process, so one bad model cannot stop the others."""
+              import ncnn
+              import torch
+              from spandrel import ModelLoader
+
+              info = ModelLoader().load_from_file(path)
+              if info.scale != 4 or info.input_channels != 3 or info.output_channels != 3:
+                  sys.exit(f"needs a 4x color model, this one is {info.scale}x")
+              model = info.model.eval()
+              convs = []
+              for m in model.modules():
+                  if isinstance(m, torch.nn.Conv2d):
+                      w = m.weight.detach().cpu().numpy().astype("<f4")
+                      b = (m.bias.detach().cpu().numpy() if m.bias is not None
+                           else np.zeros(w.shape[0])).astype("<f4")
+                      convs.append((w, b))
+              try:
+                  param, blob = build_ncnn(convs)
+              except ValueError as err:
+                  sys.exit(f"{err} (architecture: {info.architecture.name})")
+              with open(f"{slot}.param", "w") as f:
+                  f.write(param)
+              with open(f"{slot}.bin", "wb") as f:
+                  f.write(blob)
+
+              # check against the original model
+              torch.manual_seed(0)
+              x = torch.rand(1, 3, 40, 40)
+              with torch.no_grad():
+                  want = model(x)[0].numpy()
+              net = ncnn.Net()
+              net.opt.use_vulkan_compute = False
+              net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
+              if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
+                  sys.exit("NCNN could not load the converted model")
+              ex = net.create_extractor()
+              ex.input("data", ncnn.Mat(x[0].numpy().copy()))
+              code, out = ex.extract("output")
+              if code != 0:
+                  sys.exit("NCNN could not run the converted model")
+              got = np.array(out)
+              if got.shape != want.shape:
+                  sys.exit(f"output shape {got.shape} differs from {want.shape}")
+              error = float(np.abs(got - want).max() / (np.abs(want).max() + 1e-6))
+              print(f"architecture: {info.architecture.name}, relative error {error:.5f}")
+              if not error < 0.03:
+                  sys.exit("converted model does not match the original, so it was not added")
+              os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
+              os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+
+
+          def main():
+              assets = os.path.abspath("app/src/main/assets")
+              script = os.path.abspath(__file__)
+              work = "/tmp/own-pth"
+              os.makedirs(work, exist_ok=True)
+              repo = os.environ["GITHUB_REPOSITORY"]
+              get = ["gh", "release", "download"]
+              args = ["-R", repo, "-D", work, "-p", "*.pth", "-p", "credit.txt", "--clobber"]
+              if subprocess.run(get + ["models"] + args).returncode != 0:
+                  subprocess.run(get + args)  # no 'models' tag: use the latest release
+              report = []
+              for slot in SLOTS:
+                  path = os.path.join(work, slot + ".pth")
+                  if not os.path.exists(path):
+                      continue
+                  done = subprocess.run([sys.executable, script, path, slot, assets], cwd=work)
+                  report.append(f"{slot}.pth: " + ("added" if done.returncode == 0 else "FAILED, see log"))
+              credit = os.path.join(work, "credit.txt")
+              if os.path.exists(credit):
+                  with open(credit) as src, open(os.path.join(assets, "model_credit.txt"), "a") as out:
+                      out.write("\n" + src.read())
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("\n\n".join(report or ["No .pth models found in the models release"]) + "\n")
+
+
+          if __name__ == "__main__":
+              if len(sys.argv) == 4:
+                  convert(*sys.argv[1:])
+              else:
+                  main()
+          PYEOF
+          python /tmp/convert_models.py
       - name: Get the licenses
         run: |
           L=app/src/main/assets/licenses.txt
