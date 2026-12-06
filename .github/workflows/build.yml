@@ -327,6 +327,12 @@ jobs:
               x = torch.rand(1, 3, 40, 40)
               with torch.no_grad():
                   want = model(x)[0].numpy()
+              arr = np.ascontiguousarray(x[0].numpy(), dtype=np.float32)
+
+              def feed():
+                  # NCNN must own its copy: a Mat made straight from a numpy array only points at it
+                  return ncnn.Mat(arr).clone()
+
               ref, ref_marks = reference(convs, x)
               structure = rel(ref[0].numpy(), want)
               print(f"architecture: {info.architecture.name}, layers: {len(convs)}, "
@@ -353,7 +359,7 @@ jobs:
                           print(label, ": NCNN could not load it")
                           continue
                       ex = net.create_extractor()
-                      ex.input("data", ncnn.Mat(x[0].numpy().copy()))
+                      ex.input("data", feed())
                       code, out = ex.extract("output")
                       if code != 0:
                           print(label, ": NCNN could not run it")
@@ -372,7 +378,7 @@ jobs:
                       for name, blob_name in marks.items():
                           ex2 = net.create_extractor()
                           ex2.set_light_mode(False)
-                          ex2.input("data", ncnn.Mat(x[0].numpy().copy()))
+                          ex2.input("data", feed())
                           code, part = ex2.extract(blob_name)
                           if code == 0:
                               print(f"   stage {name}: {rel(np.array(part), ref_marks[name][0].numpy()):.5f}")
@@ -443,4 +449,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: upscaler-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/
