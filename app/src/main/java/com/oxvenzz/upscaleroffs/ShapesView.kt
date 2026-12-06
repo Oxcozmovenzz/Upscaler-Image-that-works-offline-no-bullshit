@@ -22,6 +22,15 @@ class ShapesView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     private val cx = FloatArray(5)
     private val cy = FloatArray(5)
     private val hit = LongArray(5) { -10000L }
+    private var paused = false
+
+    /** Stops the animation (saves battery and speed while upscaling). */
+    fun setPaused(value: Boolean) {
+        if (paused == value) return
+        paused = value
+        if (value) sparks.clear()
+        invalidate()
+    }
 
     private fun burst(x: Float, y: Float, color: Int, now: Long) {
         repeat(14) { sparks.add(Spark(x, y, Random.nextFloat() * 6.283f, color, now)) }
@@ -34,7 +43,7 @@ class ShapesView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        if (event.actionMasked != MotionEvent.ACTION_DOWN || paused) return true
         val now = SystemClock.uptimeMillis()
         val size = min(width, height) * 0.16f
         val i = (0 until 5).lastOrNull { hypot(event.x - cx[it], event.y - cy[it]) < size * 1.3f }
@@ -98,6 +107,6 @@ class ShapesView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             canvas.drawCircle(s.x + cos(s.angle) * dist, s.y + sin(s.angle) * dist,
                 3f * density * (1 - age), paint)
         }
-        postInvalidateOnAnimation()
+        if (!paused) postInvalidateOnAnimation()
     }
 }

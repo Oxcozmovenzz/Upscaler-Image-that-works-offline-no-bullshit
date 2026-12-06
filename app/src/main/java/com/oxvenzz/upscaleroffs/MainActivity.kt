@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -34,6 +35,9 @@ class MainActivity : ComponentActivity() {
         val upscale = findViewById<View>(R.id.upscale)
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
+
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        model.cpuOnly = prefs.getBoolean("cpuOnly", false)
 
         val installed = assets.list("")?.toSet() ?: emptySet()
         val ids = mapOf("fast" to R.id.fast, "medium" to R.id.medium,
@@ -75,7 +79,12 @@ class MainActivity : ComponentActivity() {
             model.state.collect { s ->
                 preview.setImageBitmap(s.output ?: s.input)
                 progress.progress = (s.progress * 100).toInt()
-                message.text = s.message ?: if (s.busy) "Working... ${(s.progress * 100).toInt()}%" else ""
+                message.text = s.message ?: if (s.busy) {
+                    "Working... ${(s.progress * 100).toInt()}%" + (if (s.device.isNotEmpty()) "  \u00B7  ${s.device}" else "")
+                } else ""
+                shapes.setPaused(s.working)
+                if (s.working) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 choices.forEach { (button, _) -> button.isEnabled = !s.busy }
                 pick.isEnabled = !s.busy
                 upscale.isEnabled = !s.busy && s.input != null
@@ -113,6 +122,12 @@ class MainActivity : ComponentActivity() {
         }
         row("📄   Licenses") {
             show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
+        }
+        row(if (model.cpuOnly) "\uD83E\uDDE0   Processing: CPU only (tap for Auto)"
+            else "\uD83D\uDE80   Processing: Auto, GPU when possible") {
+            model.cpuOnly = !model.cpuOnly
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("cpuOnly", model.cpuOnly).apply()
+            Toast.makeText(this, if (model.cpuOnly) "CPU only" else "Auto (GPU when possible)", Toast.LENGTH_SHORT).show()
         }
         row("⚡   Which model?") {
             show("Models", "Fast: quickest, less detail.\nHeavy: more detail, much slower.\n" +

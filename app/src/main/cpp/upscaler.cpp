@@ -8,23 +8,37 @@
 #include "net.h"
 
 static ncnn::Net net;
-static const int SCALE = 4, TILE = 128, PAD = 10;
+static bool gpuTried = false, gpuReady = false;
+static const int SCALE = 4, PAD = 10;
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets, jstring name) {
+static bool haveGpu() {
+    if (!gpuTried) {
+        gpuTried = true;
+        ncnn::create_gpu_instance();
+        gpuReady = ncnn::get_gpu_count() > 0;
+    }
+    return gpuReady;
+}
+
+// Returns 0 = failed, 1 = loaded for the processor, 2 = loaded for the graphics chip
+extern "C" JNIEXPORT jint JNICALL
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject assets, jstring name, jboolean allowGpu) {
     AAssetManager* mgr = AAssetManager_fromJava(env, assets);
     const char* chars = env->GetStringUTFChars(name, nullptr);
     std::string base(chars);
     env->ReleaseStringUTFChars(name, chars);
     net.clear();
-    net.opt.use_vulkan_compute = ncnn::get_gpu_count() > 0;
-    return net.load_param(mgr, (base + ".param").c_str()) == 0 &&
-           net.load_model(mgr, (base + ".bin").c_str()) == 0;
+    bool gpu = allowGpu && haveGpu();
+    net.opt.use_vulkan_compute = gpu;
+    if (net.load_param(mgr, (base + ".param").c_str()) != 0 ||
+        net.load_model(mgr, (base + ".bin").c_str()) != 0) return 0;
+    return gpu ? 2 : 1;
 }
 
 // Returns 0 = ok, 1 = cancelled, 2 = failed
 extern "C" JNIEXPORT jint JNICALL
-Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobject src, jobject dst, jobject progress) {
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobject src, jobject dst, jobject progress, jint tileSize) {
+    const int TILE = std::max(32, (int)tileSize);
     AndroidBitmapInfo in, out;
     if (AndroidBitmap_getInfo(env, src, &in) != 0 || AndroidBitmap_getInfo(env, dst, &out) != 0) return 2;
     if (in.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || out.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return 2;
@@ -37,6 +51,9 @@ Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobje
     int w = in.width, h = in.height;
     int cols = (w + TILE - 1) / TILE, rows = (h + TILE - 1) / TILE;
     int done = 0, result = 0;
+    std::vector<unsigned char> rgba;
+    const float norm[3] = {1 / 255.f, 1 / 255.f, 1 / 255.f};
+    const float denorm[3] = {255.f, 255.f, 255.f};
 
     for (int y = 0; y < h && result == 0; y += TILE) {
         for (int x = 0; x < w && result == 0; x += TILE) {
@@ -45,15 +62,13 @@ Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobje
             int x1 = std::min(x + TILE + PAD, w), y1 = std::min(y + TILE + PAD, h);
             ncnn::Mat input = ncnn::Mat::from_pixels_roi((const unsigned char*)inPx,
                 ncnn::Mat::PIXEL_RGBA2RGB, w, h, in.stride, x0, y0, x1 - x0, y1 - y0);
-            const float norm[3] = {1 / 255.f, 1 / 255.f, 1 / 255.f};
             input.substract_mean_normalize(0, norm);
 
             ncnn::Extractor ex = net.create_extractor();
             ncnn::Mat output;
             if (ex.input("data", input) != 0 || ex.extract("output", output) != 0) { result = 2; break; }
-            const float denorm[3] = {255.f, 255.f, 255.f};
             output.substract_mean_normalize(0, denorm);
-            std::vector<unsigned char> rgba((size_t)output.w * output.h * 4);
+            rgba.resize((size_t)output.w * output.h * 4);
             output.to_pixels(rgba.data(), ncnn::Mat::PIXEL_RGB2RGBA);
 
             int cw = (std::min(x + TILE, w) - x) * SCALE, ch = (std::min(y + TILE, h) - y) * SCALE;

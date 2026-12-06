@@ -11,6 +11,8 @@ fun interface Progress {
 
 object NativeUpscaler {
     init { System.loadLibrary("upscaler") }
-    external fun load(assets: AssetManager, name: String): Boolean
-    external fun process(src: Bitmap, dst: Bitmap, progress: Progress): Int
+    /** 0 = failed, 1 = processor, 2 = graphics chip */
+    external fun load(assets: AssetManager, name: String, allowGpu: Boolean): Int
+    /** 0 = ok, 1 = cancelled, 2 = failed */
+    external fun process(src: Bitmap, dst: Bitmap, progress: Progress, tile: Int): Int
 }
