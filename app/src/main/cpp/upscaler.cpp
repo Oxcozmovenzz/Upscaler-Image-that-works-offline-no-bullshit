@@ -7,7 +7,7 @@
 #include "gpu.h"
 #include "net.h"
 
-static ncnn::Net net;
+static ncnn::Net* net = nullptr;
 static bool gpuTried = false, gpuReady = false;
 static const int SCALE = 4, PAD = 10;
 
@@ -27,17 +27,19 @@ Java_com_oxvenzz_upscaleroffs_NativeUpscaler_load(JNIEnv* env, jobject, jobject 
     const char* chars = env->GetStringUTFChars(name, nullptr);
     std::string base(chars);
     env->ReleaseStringUTFChars(name, chars);
-    net.clear();
+    delete net;
+    net = new ncnn::Net();
     bool gpu = allowGpu && haveGpu();
-    net.opt.use_vulkan_compute = gpu;
-    if (net.load_param(mgr, (base + ".param").c_str()) != 0 ||
-        net.load_model(mgr, (base + ".bin").c_str()) != 0) return 0;
+    net->opt.use_vulkan_compute = gpu;
+    if (net->load_param(mgr, (base + ".param").c_str()) != 0 ||
+        net->load_model(mgr, (base + ".bin").c_str()) != 0) return 0;
     return gpu ? 2 : 1;
 }
 
 // Returns 0 = ok, 1 = cancelled, 2 = failed
 extern "C" JNIEXPORT jint JNICALL
 Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobject src, jobject dst, jobject progress, jint tileSize) {
+    if (!net) return 2;
     const int TILE = std::max(32, (int)tileSize);
     AndroidBitmapInfo in, out;
     if (AndroidBitmap_getInfo(env, src, &in) != 0 || AndroidBitmap_getInfo(env, dst, &out) != 0) return 2;
@@ -64,7 +66,7 @@ Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobje
                 ncnn::Mat::PIXEL_RGBA2RGB, w, h, in.stride, x0, y0, x1 - x0, y1 - y0);
             input.substract_mean_normalize(0, norm);
 
-            ncnn::Extractor ex = net.create_extractor();
+            ncnn::Extractor ex = net->create_extractor();
             ncnn::Mat output;
             if (ex.input("data", input) != 0 || ex.extract("output", output) != 0) { result = 2; break; }
             output.substract_mean_normalize(0, denorm);
@@ -85,4 +87,16 @@ Java_com_oxvenzz_upscaleroffs_NativeUpscaler_process(JNIEnv* env, jobject, jobje
     AndroidBitmap_unlockPixels(env, src);
     AndroidBitmap_unlockPixels(env, dst);
     return result;
+}
+
+// Frees the model and the graphics memory right away
+extern "C" JNIEXPORT void JNICALL
+Java_com_oxvenzz_upscaleroffs_NativeUpscaler_release(JNIEnv*, jobject) {
+    delete net;
+    net = nullptr;
+    if (gpuTried) {
+        ncnn::destroy_gpu_instance();
+        gpuTried = false;
+        gpuReady = false;
+    }
 }

@@ -15,4 +15,6 @@ object NativeUpscaler {
     external fun load(assets: AssetManager, name: String, allowGpu: Boolean): Int
     /** 0 = ok, 1 = cancelled, 2 = failed */
     external fun process(src: Bitmap, dst: Bitmap, progress: Progress, tile: Int): Int
+    /** Frees the model and the graphics memory right away. */
+    external fun release()
 }

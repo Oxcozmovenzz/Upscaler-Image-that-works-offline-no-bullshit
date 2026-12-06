@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         model.cpuOnly = prefs.getBoolean("cpuOnly", false)
+        model.autoSave = prefs.getBoolean("autoSave", true)
 
         val installed = assets.list("")?.toSet() ?: emptySet()
         val ids = mapOf("fast" to R.id.fast, "medium" to R.id.medium,
@@ -77,10 +78,11 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             model.state.collect { s ->
-                preview.setImageBitmap(s.output ?: s.input)
+                preview.setImageBitmap(s.preview ?: s.input)
                 progress.progress = (s.progress * 100).toInt()
                 message.text = s.message ?: if (s.busy) {
-                    "Working... ${(s.progress * 100).toInt()}%" + (if (s.device.isNotEmpty()) "  \u00B7  ${s.device}" else "")
+                    "Working... ${(s.progress * 100).toInt()}%" + (if (s.device.isNotEmpty()) "  \u00B7  ${s.device}" else "") +
+                        (if (s.eta.isNotEmpty()) "  \u00B7  ${s.eta}" else "")
                 } else ""
                 shapes.setPaused(s.working)
                 if (s.working) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -89,9 +91,25 @@ class MainActivity : ComponentActivity() {
                 pick.isEnabled = !s.busy
                 upscale.isEnabled = !s.busy && s.input != null
                 cancel.isEnabled = s.busy
-                save.isEnabled = !s.busy && s.output != null
+                save.isEnabled = !s.busy && s.output != null && !s.saved
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        UpscaleEngine.focused = hasFocus
+    }
+
+    override fun onStart() {
+        super.onStart()
+        UpscaleEngine.visible = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        UpscaleEngine.visible = false
+        UpscaleEngine.releaseLater()
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -128,6 +146,11 @@ class MainActivity : ComponentActivity() {
             model.cpuOnly = !model.cpuOnly
             getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("cpuOnly", model.cpuOnly).apply()
             Toast.makeText(this, if (model.cpuOnly) "CPU only" else "Auto (GPU when possible)", Toast.LENGTH_SHORT).show()
+        }
+        row(if (model.autoSave) "\uD83D\uDCBE   Auto-save to gallery: On" else "\uD83D\uDCBE   Auto-save to gallery: Off") {
+            model.autoSave = !model.autoSave
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("autoSave", model.autoSave).apply()
+            Toast.makeText(this, if (model.autoSave) "Auto-save on" else "Auto-save off", Toast.LENGTH_SHORT).show()
         }
         row("⚡   Which model?") {
             show("Models", "Fast: quickest, less detail.\nHeavy: more detail, much slower.\n" +

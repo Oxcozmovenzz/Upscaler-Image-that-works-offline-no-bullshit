@@ -8,12 +8,12 @@ import android.net.Uri
 import android.provider.MediaStore
 
 object ImageIO {
-    private const val MAX_PIXELS = 4_000_000L // raise carefully: output is 16x bigger
+    private const val MAX_PIXELS = 2_000_000L // the result has 16x more pixels, so keep this modest
 
     fun load(context: Context, uri: Uri): Bitmap {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            require(info.size.width.toLong() * info.size.height <= MAX_PIXELS) { "Image is too large" }
+            require(info.size.width.toLong() * info.size.height <= MAX_PIXELS) { "Photo too large: keep it under about 2 megapixels (for example 1400 x 1400)" }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap
