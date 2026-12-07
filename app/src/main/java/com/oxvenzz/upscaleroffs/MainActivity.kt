@@ -193,9 +193,9 @@ class MainActivity : ComponentActivity() {
             val installed = assets.list("")?.toSet() ?: emptySet()
             fun status(name: String) = if ("$name.param" in installed) "" else "  (not added in this build)"
             show("Models",
-                "Fast" + status("fast") + "\nModel: realesr-general-x4v3 (Real-ESRGAN)\nQuickest, good for everyday photos.\n\n" +
-                "Medium" + status("medium") + "\nModel: 4xNomos8kSC\nMore detail for real photos and people.\n\n" +
-                "Heavy" + status("heavy") + "\nModel: RealESRGAN_x4plus (Real-ESRGAN)\nMore detail, much slower.\n\n" +
+                "Fast" + status("fast") + "\nQuickest.\n\n" +
+                "Medium" + status("medium") + "\nMore detail, slower.\n\n" +
+                "Heavy" + status("heavy") + "\nMost detail, much slower.\n\n" +
                 "Ultra" + status("ultra") + "\nModel: 4x-UltraMix_Smooth\nSmooth, clean result. Slowest.\n\n" +
                 "Processing time depends on your phone and the image size.")
         }
