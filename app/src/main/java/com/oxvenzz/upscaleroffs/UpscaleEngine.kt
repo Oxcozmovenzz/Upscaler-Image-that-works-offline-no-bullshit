@@ -1,8 +1,10 @@
 package com.oxvenzz.upscaleroffs
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,12 +24,15 @@ data class UpscaleState(
     val message: String? = null
 )
 
+/** One way of running: which chips to use and how big the pieces are. */
+private data class Attempt(val gpu: Boolean, val cpu: Boolean, val tile: Int)
+
 object UpscaleEngine {
     private val _state = MutableStateFlow(UpscaleState())
     val state = _state.asStateFlow()
 
     @Volatile var model = "fast" // fast, medium, heavy or ultra
-    @Volatile var cpuOnly = false
+    @Volatile var mode = "auto"  // auto, hybrid (CPU+GPU), gpu or cpu
     @Volatile var autoSave = true
     @Volatile var visible = true // is the app on screen?
     @Volatile var focused = true // does the app window have focus? (false during Home, Recents, notification panel)
@@ -36,7 +41,8 @@ object UpscaleEngine {
     private val lock = ReentrantLock()
     private var loadedName: String? = null
     private var loadedWantGpu = false
-    private var loadedMode = 0
+    private var loadedWantCpu = false
+    private var loadedMask = 0
 
     private fun update(change: UpscaleState.() -> UpscaleState) {
         synchronized(this) { _state.value = _state.value.change() }
@@ -67,15 +73,70 @@ object UpscaleEngine {
         }
     }
 
-    private fun ensureLoaded(context: Context, name: String, wantGpu: Boolean): Int {
-        if (loadedName == name && loadedWantGpu == wantGpu) return loadedMode
+    /** Returns a mask: 1 = processor model ready, 2 = graphics chip model ready. */
+    private fun ensureLoaded(context: Context, name: String, wantGpu: Boolean, wantCpu: Boolean): Int {
+        if (loadedName == name && loadedWantGpu == wantGpu && loadedWantCpu == wantCpu) return loadedMask
         loadedName = null
-        val mode = NativeUpscaler.load(context.assets, name, wantGpu)
-        check(mode != 0) { "Model files could not be loaded" }
+        val mask = NativeUpscaler.load(context.assets, name, wantGpu, wantCpu)
+        check(mask != 0) { "Model files could not be loaded" }
         loadedName = name
         loadedWantGpu = wantGpu
-        loadedMode = mode
-        return mode
+        loadedWantCpu = wantCpu
+        loadedMask = mask
+        return mask
+    }
+
+    private fun totalRam(context: Context): Long {
+        val info = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
+        return info.totalMem
+    }
+
+    /** Biggest piece size that still gives at least 8 pieces, so every core has work. */
+    private fun tileFor(w: Int, h: Int, sizes: List<Int>): Int =
+        sizes.firstOrNull { ((w + it - 1) / it) * ((h + it - 1) / it) >= 8 } ?: sizes.last()
+
+    private fun buildAttempts(context: Context, w: Int, h: Int): List<Attempt> {
+        val ram = totalRam(context)
+        val hybridSizes = listOf(160, 128, 96).filter { it <= (if (ram >= 5_500_000_000L) 160 else 128) }
+        val hybrid = listOf(Attempt(true, true, tileFor(w, h, hybridSizes)), Attempt(false, true, 128))
+        val gpu = listOf(Attempt(true, false, 192), Attempt(true, false, 96), Attempt(false, true, 128))
+        val cpu = listOf(Attempt(false, true, 128))
+        return when (mode) {
+            "cpu" -> cpu
+            "gpu" -> gpu
+            "hybrid" -> hybrid
+            else -> if (ram >= 3_200_000_000L) hybrid else gpu
+        }
+    }
+
+    /**
+     * One-time test of how many processor threads are fastest on this phone. Fewer threads win
+     * when they are within 8% of the best. The answer is remembered. Returns the thread count.
+     */
+    private fun tunedThreads(context: Context): Int {
+        val cores = NativeUpscaler.cpuCores().coerceAtLeast(1)
+        val big = NativeUpscaler.bigCores()
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val key = "cpuThreads_v1_${Build.HARDWARE}_$cores"
+        val saved = prefs.getInt(key, 0)
+        if (saved in 1..cores) return saved
+
+        update { copy(message = "Tuning for your phone (one time)...") }
+        loadedName = null // the test replaces the loaded model
+        val mask = NativeUpscaler.load(context.assets, "fast", false, true)
+        if ((mask and 1) == 0) return cores
+        val candidates = listOf(big, 4, 6, cores).filter { it in 1..cores }.distinct().sorted()
+        val times = candidates.mapNotNull { threads ->
+            val a = NativeUpscaler.benchmark(threads)
+            val b = NativeUpscaler.benchmark(threads)
+            if (a > 0 && b > 0) threads to minOf(a, b) else null
+        }
+        if (times.isEmpty()) return cores
+        val best = times.minOf { it.second }
+        val chosen = times.first { it.second <= best * 1.08 }.first // list is sorted by thread count
+        prefs.edit().putInt(key, chosen).apply()
+        return chosen
     }
 
     private fun etaText(seconds: Double): String = when {
@@ -94,34 +155,67 @@ object UpscaleEngine {
         try {
             val dst = Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
             val start = SystemClock.elapsedRealtime()
-            // graphics chip first (big tiles, then smaller ones), then the processor
-            val attempts = if (cpuOnly) listOf(false to 128)
-                           else listOf(true to 192, true to 96, false to 128)
+            var tuneMs = 0L
+            var tuned = 0
+            val cores = NativeUpscaler.cpuCores().coerceAtLeast(1)
             var result = 2
             var device = "CPU"
-            for ((wantGpu, tile) in attempts) {
-                val mode = ensureLoaded(context, name, wantGpu)
-                if (wantGpu && mode != 2) continue // no usable graphics chip
-                device = if (mode == 2) "GPU" else "CPU"
+            for (attempt in buildAttempts(context, src.width, src.height)) {
+                if (attempt.cpu && tuned == 0) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    tuned = tunedThreads(context)
+                    tuneMs += SystemClock.elapsedRealtime() - t0
+                    update { copy(message = null) }
+                    if (cancelled) break
+                }
+                val mask = ensureLoaded(context, name, attempt.gpu, attempt.cpu)
+                val useGpu = attempt.gpu && (mask and 2) != 0
+                val useCpu = attempt.cpu && (mask and 1) != 0
+                if (attempt.gpu && !useGpu) continue // no usable graphics chip: a later CPU attempt follows
+                if (!useGpu && !useCpu) continue
+                // the graphics chip needs one processor thread to feed it
+                val threads = if (useGpu) minOf(tuned, maxOf(1, cores - 1)) else tuned
+                device = when {
+                    useGpu && useCpu -> "CPU+GPU"
+                    useGpu -> "GPU"
+                    else -> "CPU"
+                }
                 update { copy(progress = 0f, device = device, eta = "") }
                 val runStart = SystemClock.elapsedRealtime()
+                var lastDone = -1
+                var lastUi = 0L
+                var awaySince = 0L
                 result = NativeUpscaler.process(src, dst, { done, total ->
-                    val left = (SystemClock.elapsedRealtime() - runStart) / 1000.0 * (total - done) / done
-                    update { copy(progress = done.toFloat() / total, eta = etaText(left)) }
-                    if (mode == 2 && !focused) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (done != lastDone || now - lastUi >= 1000) {
+                        lastDone = done
+                        lastUi = now
+                        val left = if (done > 0) (now - runStart) / 1000.0 * (total - done) / done else -1.0
+                        update { copy(progress = done.toFloat() / total,
+                            eta = if (left >= 0) etaText(left) else eta) }
+                    }
+                    if (useGpu) {
                         // The graphics chip also draws the screen. While you are away (Home, Back,
-                        // Recents, notification panel) stop using it so the phone stays smooth.
-                        update { copy(message = "Paused while you are away. Come back to continue.") }
-                        var waits = 0
-                        while (!focused && !cancelled && waits < 6000) { // up to 20 minutes
-                            Thread.sleep(200)
-                            waits++
+                        // Recents, notification panel) it is left alone so the phone stays smooth.
+                        // With the processor also working, the processor simply carries on.
+                        NativeUpscaler.setGpuPaused(!focused)
+                        if (!useCpu) {
+                            if (!focused) {
+                                if (awaySince == 0L) {
+                                    awaySince = now
+                                    update { copy(message = "Paused while you are away. Come back to continue.") }
+                                } else if (now - awaySince > 20 * 60 * 1000L) {
+                                    cancelled = true // away for 20 minutes: give up
+                                }
+                            } else if (awaySince != 0L) {
+                                awaySince = 0L
+                                update { copy(message = null) }
+                            }
                         }
-                        if (!focused) cancelled = true
-                        update { copy(message = null) }
                     }
                     !cancelled
-                }, tile)
+                }, attempt.tile, threads, useGpu, useCpu)
+                NativeUpscaler.setGpuPaused(false)
                 if (result != 2) break
             }
             if (cancelled || result == 1) {
@@ -129,7 +223,7 @@ object UpscaleEngine {
                 return
             }
             check(result == 0) { "Upscaling failed" }
-            val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
+            val seconds = (SystemClock.elapsedRealtime() - start - tuneMs) / 1000.0
             var message = String.format("Done in %.1f s on %s", seconds, device)
 
             // a small copy for the screen: drawing a huge bitmap is slow and hogs memory
@@ -154,6 +248,7 @@ object UpscaleEngine {
         } catch (e: Throwable) {
             update { copy(message = e.message ?: "Something went wrong") }
         } finally {
+            NativeUpscaler.setGpuPaused(false)
             update { copy(busy = false, working = false, eta = "") }
             lock.unlock()
         }

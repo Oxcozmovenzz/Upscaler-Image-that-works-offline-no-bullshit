@@ -14,9 +14,9 @@ class UpscaleViewModel(app: Application) : AndroidViewModel(app) {
     var modelName: String
         get() = UpscaleEngine.model
         set(value) { UpscaleEngine.model = value }
-    var cpuOnly: Boolean
-        get() = UpscaleEngine.cpuOnly
-        set(value) { UpscaleEngine.cpuOnly = value }
+    var mode: String
+        get() = UpscaleEngine.mode
+        set(value) { UpscaleEngine.mode = value }
     var autoSave: Boolean
         get() = UpscaleEngine.autoSave
         set(value) { UpscaleEngine.autoSave = value }

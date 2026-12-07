@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
         val save = findViewById<View>(R.id.save)
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-        model.cpuOnly = prefs.getBoolean("cpuOnly", false)
+        model.mode = prefs.getString("mode", null) ?: if (prefs.getBoolean("cpuOnly", false)) "cpu" else "auto"
         model.autoSave = prefs.getBoolean("autoSave", true)
 
         val installed = assets.list("")?.toSet() ?: emptySet()
@@ -141,11 +141,17 @@ class MainActivity : ComponentActivity() {
         row("📄   Licenses") {
             show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
         }
-        row(if (model.cpuOnly) "\uD83E\uDDE0   Processing: CPU only (tap for Auto)"
-            else "\uD83D\uDE80   Processing: Auto, GPU when possible") {
-            model.cpuOnly = !model.cpuOnly
-            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("cpuOnly", model.cpuOnly).apply()
-            Toast.makeText(this, if (model.cpuOnly) "CPU only" else "Auto (GPU when possible)", Toast.LENGTH_SHORT).show()
+        val modeNames = mapOf(
+            "auto" to "Auto (best for your phone)",
+            "hybrid" to "CPU+GPU together",
+            "gpu" to "GPU only",
+            "cpu" to "CPU only"
+        )
+        row("\uD83D\uDE80   Processing: ${modeNames.getValue(model.mode)} (tap to change)") {
+            val order = listOf("auto", "hybrid", "gpu", "cpu")
+            model.mode = order[(order.indexOf(model.mode) + 1) % order.size]
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putString("mode", model.mode).apply()
+            Toast.makeText(this, modeNames.getValue(model.mode), Toast.LENGTH_SHORT).show()
         }
         row(if (model.autoSave) "\uD83D\uDCBE   Auto-save to gallery: On" else "\uD83D\uDCBE   Auto-save to gallery: Off") {
             model.autoSave = !model.autoSave
