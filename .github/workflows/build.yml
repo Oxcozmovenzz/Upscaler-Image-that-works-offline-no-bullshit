@@ -109,9 +109,9 @@ jobs:
         timeout-minutes: 25
         run: |
           pip install torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install spandrel ncnn
+          pip install spandrel ncnn safetensors
           cat > /tmp/convert_models.py <<'PYEOF'
-          """Converts fast/medium/heavy/ultra .pth files (ESRGAN / Real-ESRGAN style, 4x) to NCNN.
+          """Converts fast/medium/heavy/ultra .pth or .safetensors files (ESRGAN / Real-ESRGAN style, 4x) to NCNN.
 
           It writes the NCNN graph itself and copies the weights in, then checks the result
           against the original PyTorch model. A model that does not match is NOT added.
@@ -392,22 +392,25 @@ jobs:
               os.makedirs(work, exist_ok=True)
               repo = os.environ["GITHUB_REPOSITORY"]
               get = ["gh", "release", "download"]
-              args = ["-R", repo, "-D", work, "-p", "*.pth", "-p", "credit.txt", "--clobber"]
+              args = ["-R", repo, "-D", work, "-p", "*.pth", "-p", "*.safetensors", "-p", "credit.txt", "--clobber"]
               if subprocess.run(get + ["models"] + args).returncode != 0:
                   subprocess.run(get + args)  # no 'models' tag: use the latest release
               report = []
               for slot in SLOTS:
-                  path = os.path.join(work, slot + ".pth")
-                  if not os.path.exists(path):
+                  found = [os.path.join(work, slot + ext) for ext in (".safetensors", ".pth")
+                           if os.path.exists(os.path.join(work, slot + ext))]
+                  if not found:
                       continue
+                  path = found[0]
+                  print(f"===== {os.path.basename(path)} =====", flush=True)
                   done = subprocess.run([sys.executable, script, path, slot, assets], cwd=work)
-                  report.append(f"{slot}.pth: " + ("added" if done.returncode == 0 else "FAILED, see log"))
+                  report.append(f"{os.path.basename(path)}: " + ("added" if done.returncode == 0 else "FAILED, see log"))
               credit = os.path.join(work, "credit.txt")
               if os.path.exists(credit):
                   with open(credit) as src, open(os.path.join(assets, "model_credit.txt"), "a") as out:
                       out.write("\n" + src.read())
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  f.write("\n\n".join(report or ["No .pth models found in the models release"]) + "\n")
+                  f.write("\n\n".join(report or ["No .pth or .safetensors models found in the models release"]) + "\n")
 
 
           if __name__ == "__main__":
@@ -441,12 +444,4 @@ jobs:
         if: failure()
         run: |
           {
-            echo '### Errors'
-            echo '~~~'
-            grep -E -A8 '^e:|error:|What went wrong' build.log | head -n 80
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: upscaler-apk
-          path: app/
+    
