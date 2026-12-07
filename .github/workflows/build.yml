@@ -1,1 +1,598 @@
-.github
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project.zip into the repository (first run)
+        run: |
+          if [ -f project.zip ]; then
+            unzip -o project.zip && rm project.zip
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -A
+            git commit -m "Unpack project"
+            git push
+          fi
+      - name: Rename package
+        run: |
+          if grep -rqE 'com[._]example[._]upscaler' app/build.gradle.kts app/src/main; then
+            grep -rlE 'com[._]example[._]upscaler' app/build.gradle.kts app/src/main | xargs sed -i 's/com\.example\.upscaler/com.oxvenzz.upscaleroffs/g; s/com_example_upscaler/com_oxvenzz_upscaleroffs/g'
+            if [ -d app/src/main/java/com/example/upscaler ]; then
+              mkdir -p app/src/main/java/com/oxvenzz/upscaleroffs
+              mv app/src/main/java/com/example/upscaler/* app/src/main/java/com/oxvenzz/upscaleroffs/
+            fi
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -A app
+            git commit -m "Rename package"
+            git push
+          fi
+      - name: Download NCNN
+        run: |
+          gh release download 20250503 -R Tencent/ncnn -p 'ncnn-*-android-vulkan.zip' -O /tmp/ncnn.zip
+          unzip -q /tmp/ncnn.zip -d /tmp/ncnn
+          rm -rf app/src/main/cpp/ncnn
+          mv /tmp/ncnn/ncnn-*-android-vulkan app/src/main/cpp/ncnn
+      - name: Get the models
+        run: |
+          D=app/src/main/assets
+          mkdir -p $D
+          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
+          unzip -q /tmp/esrgan.zip -d /tmp/esrgan
+          for e in param bin; do
+            find /tmp/esrgan -name "realesrgan-x4plus.$e" -exec cp {} $D/heavy.$e \;
+          done
+          echo "Fast model: realesr-general-x4v3 from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause), converted to NCNN format." > $D/model_credit.txt
+          if gh release download models -R ${{ github.repository }} -p '*.param' -O /tmp/own.param &&
+             gh release download models -R ${{ github.repository }} -p '*.bin' -O /tmp/own.bin; then
+            cp /tmp/own.param $D/heavy.param
+            cp /tmp/own.bin $D/heavy.bin
+            echo "Heavy model: custom NCNN model from the models release" >> $D/model_credit.txt
+            echo "Heavy model: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Heavy model: realesrgan-x4plus from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause)" >> $D/model_credit.txt
+            echo "Heavy model: realesrgan-x4plus" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          for m in heavy; do test -s $D/$m.param && test -s $D/$m.bin; done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Convert the fast photo model
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install pnnx numpy
+          mkdir -p /tmp/fast
+          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesr-general-x4v3.pth' -D /tmp/fast --clobber
+          cat > /tmp/fast/convert.py <<'EOF'
+          import torch, pnnx
+          from torch import nn
+          import torch.nn.functional as F
+
+          class Net(nn.Module):
+              def __init__(self):
+                  super().__init__()
+                  layers = [nn.Conv2d(3, 64, 3, 1, 1), nn.PReLU(64)]
+                  for _ in range(32):
+                      layers += [nn.Conv2d(64, 64, 3, 1, 1), nn.PReLU(64)]
+                  layers.append(nn.Conv2d(64, 48, 3, 1, 1))
+                  self.body = nn.ModuleList(layers)
+                  self.upsampler = nn.PixelShuffle(4)
+
+              def forward(self, x):
+                  out = x
+                  for layer in self.body:
+                      out = layer(out)
+                  return self.upsampler(out) + F.interpolate(x, scale_factor=4.0, mode="nearest")
+
+          net = Net()
+          state = torch.load("realesr-general-x4v3.pth", map_location="cpu", weights_only=True)
+          net.load_state_dict(state["params"], strict=True)
+          net.eval()
+          pnnx.export(net, "fast.pt", (torch.rand(1, 3, 64, 64),), (torch.rand(1, 3, 128, 96),))
+          EOF
+          (cd /tmp/fast && python convert.py)
+          D=app/src/main/assets
+          sed 's/\bin0\b/data/g; s/\bout0\b/output/g' /tmp/fast/fast.ncnn.param > $D/fast.param
+          cp /tmp/fast/fast.ncnn.bin $D/fast.bin
+          test -s $D/fast.param && test -s $D/fast.bin
+          grep -qw data $D/fast.param && grep -qw output $D/fast.param
+      - name: Add your own models
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          pip install torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install spandrel ncnn safetensors pnnx numpy
+          cat > /tmp/convert_models.py <<'PYEOF'
+          """Converts fast/medium/heavy/ultra .pth or .safetensors files (4x color models) to NCNN.
+
+          ESRGAN / RRDB models: the NCNN graph is written here and the weights are copied in.
+          Every other architecture (SPAN, ATD, Compact, ...): pnnx traces the model.
+          Either way the result is checked against the original PyTorch model, and a model
+          that does not match is NOT added.
+          """
+          import os
+          import re
+          import shutil
+          import struct
+          import subprocess
+          import sys
+
+          import numpy as np
+
+          SLOTS = ("fast", "medium", "ultra", "heavy")  # heavy last: the slowest to try never delays the others
+          SHOW_ORDER = ("fast", "medium", "heavy", "ultra")
+          PER_MODEL_SECONDS = 600
+          EXPORT_SHAPES = ((64, 64), (96, 80))  # pnnx needs two sizes to keep the height and width free
+          CHECK_SIZES = ((40, 40), (56, 72), (50, 66))  # the app tiles any size, so the result is checked at several
+
+          BUILT_IN = {"fast": "built-in realesr-general-x4v3", "heavy": "built-in realesrgan-x4plus"}
+
+          CC_BY = "https://creativecommons.org/licenses/by/4.0/"
+          CREDITS = {
+              "fast": "Fast model: 4xNomos8k_span by Helaman (Philip Hofmann), CC BY 4.0 (the license listed for his Nomos SPAN models), "
+                      "converted to NCNN format (changes made). License: " + CC_BY,
+              "medium": "Medium model: 4xNomos8kSC by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
+                        "https://huggingface.co/Phips/4xNomos8kSC License: " + CC_BY,
+              "heavy": "Heavy model: 4xNomos2_hq_atd by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
+                       "https://huggingface.co/Phips/4xNomos2_hq_atd License: " + CC_BY,
+              "ultra": "Ultra model: 4x-UltraMix_Smooth by Kim2091, converted to NCNN format (changes made). "
+                       "License listed on the source repository (Kim2091/UltraSharp): CC BY-NC-SA 4.0, non-commercial use only. "
+                       "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+          }
+
+
+          def merge_credits(existing, added, credits=CREDITS):
+              """Drop the built-in credit line of every slot that now uses your own model, then add the new lines."""
+              kept = [line for line in existing.splitlines()
+                      if line.strip() and not any(line.startswith(f"{slot.title()} model:") for slot in added)]
+              return "\n".join(kept + [credits[slot] for slot in SHOW_ORDER if slot in added]) + "\n"
+
+
+          class Graph:
+              def __init__(self, convs, fp16=True, eltwise=False):
+                  self.fp16 = fp16
+                  self.eltwise = eltwise
+                  self.marks = {}
+                  self.convs = iter(convs)
+                  self.lines = []
+                  self.names = set()
+                  self.count = 0
+                  self.blob_id = 0
+                  self.bin = bytearray()
+                  self.emit("Input", [], ["data"])
+
+              def new(self):
+                  self.blob_id += 1
+                  return f"b{self.blob_id}"
+
+              def emit(self, kind, ins, outs, params=""):
+                  self.count += 1
+                  self.names.update(ins + outs)
+                  parts = [kind, f"{kind.lower()}_{self.count}", str(len(ins)), str(len(outs)), *ins, *outs]
+                  if params:
+                      parts.append(params)
+                  self.lines.append(" ".join(parts))
+
+              def fan(self, x, k):
+                  if k == 1:
+                      return [x]
+                  outs = [self.new() for _ in range(k)]
+                  self.emit("Split", [x], outs)
+                  return outs
+
+              def conv(self, x, out=None):
+                  w, b = next(self.convs)
+                  o, _, kh, kw = w.shape
+                  out = out or self.new()
+                  self.emit("Convolution", [x], [out],
+                            f"0={o} 1={kw} 11={kh} 4={kh // 2} 5=1 6={w.size}")
+                  if self.fp16:
+                      raw = w.astype("<f2").tobytes()
+                      raw += b"\0" * (-len(raw) % 4)
+                      self.bin += struct.pack("<I", 0x01306B47) + raw
+                  else:
+                      self.bin += struct.pack("<I", 0) + w.astype("<f4").tobytes()
+                  self.bin += b.astype("<f4").tobytes()
+                  return out
+
+              def lrelu(self, x):
+                  out = self.new()
+                  self.emit("ReLU", [x], [out], "0=0.200000")
+                  return out
+
+              def scale_add(self, x, skip):
+                  """skip + 0.2 * x"""
+                  out = self.new()
+                  if self.eltwise:
+                      self.emit("Eltwise", [x, skip], [out], "0=1 -23301=2,0.200000,1.000000")
+                      return out
+                  scaled = self.new()
+                  self.emit("BinaryOp", [x], [scaled], "0=2 1=1 2=0.200000")
+                  self.emit("BinaryOp", [scaled, skip], [out], "0=0")
+                  return out
+
+              def add(self, a, b):
+                  out = self.new()
+                  self.emit("BinaryOp", [a, b], [out], "0=0")
+                  return out
+
+              def cat(self, xs):
+                  out = self.new()
+                  self.emit("Concat", xs, [out], "0=0")
+                  return out
+
+              def up(self, x):
+                  out = self.new()
+                  self.emit("Interp", [x], [out], "0=1 1=2.000000 2=2.000000")
+                  return out
+
+              def rdb(self, x):
+                  xs = self.fan(x, 6)
+                  x1 = self.lrelu(self.conv(xs[0]))
+                  f1 = self.fan(x1, 4)
+                  x2 = self.lrelu(self.conv(self.cat([xs[1], f1[0]])))
+                  f2 = self.fan(x2, 3)
+                  x3 = self.lrelu(self.conv(self.cat([xs[2], f1[1], f2[0]])))
+                  f3 = self.fan(x3, 2)
+                  x4 = self.lrelu(self.conv(self.cat([xs[3], f1[2], f2[1], f3[0]])))
+                  x5 = self.conv(self.cat([xs[4], f1[3], f2[2], f3[1], x4]))
+                  out = self.scale_add(x5, xs[5])
+                  self.marks.setdefault("rdb1", out)
+                  return out
+
+              def rrdb(self, x):
+                  xs = self.fan(x, 2)
+                  y = self.rdb(self.rdb(self.rdb(xs[0])))
+                  out = self.scale_add(y, xs[1])
+                  self.marks.setdefault("rrdb1", out)
+                  return out
+
+              def build(self, nb):
+                  f0 = self.conv("data")
+                  self.marks["first"] = f0
+                  keep, y = self.fan(f0, 2)
+                  for _ in range(nb):
+                      y = self.rrdb(y)
+                  f = self.add(keep, self.conv(y))
+                  self.marks["trunk"] = f
+                  f = self.lrelu(self.conv(self.up(f)))
+                  self.marks["up1"] = f
+                  f = self.lrelu(self.conv(self.up(f)))
+                  self.marks["up2"] = f
+                  f = self.lrelu(self.conv(f))
+                  self.conv(f, out="output")
+                  rest = next(self.convs, None)
+                  if rest is not None:
+                      raise ValueError("model has more layers than an ESRGAN network")
+                  param = "7767517\n%d %d\n" % (len(self.lines), len(self.names)) + "\n".join(self.lines) + "\n"
+                  return param, bytes(self.bin)
+
+
+          def build_ncnn(convs, fp16=True, eltwise=False):
+              n = len(convs)
+              if n < 21 or (n - 6) % 15 != 0:
+                  raise ValueError(f"not an ESRGAN-style network ({n} conv layers)")
+              graph = Graph(convs, fp16, eltwise)
+              param, blob = graph.build((n - 6) // 15)
+              return param, blob, graph.marks
+
+
+          def reference(convs, x):
+              """The same network written with plain PyTorch, to tell which part is wrong."""
+              import torch
+              import torch.nn.functional as F
+              it = iter(convs)
+
+              def cv(t):
+                  w, b = next(it)
+                  return F.conv2d(t, torch.from_numpy(w), torch.from_numpy(b), padding=w.shape[2] // 2)
+
+              def lr(t):
+                  return F.leaky_relu(t, 0.2)
+
+              marks = {}
+
+              def rdb(t):
+                  x1 = lr(cv(t))
+                  x2 = lr(cv(torch.cat([t, x1], 1)))
+                  x3 = lr(cv(torch.cat([t, x1, x2], 1)))
+                  x4 = lr(cv(torch.cat([t, x1, x2, x3], 1)))
+                  x5 = cv(torch.cat([t, x1, x2, x3, x4], 1))
+                  out = x5 * 0.2 + t
+                  marks.setdefault("rdb1", out)
+                  return out
+
+              def rrdb(t):
+                  out = rdb(rdb(rdb(t))) * 0.2 + t
+                  marks.setdefault("rrdb1", out)
+                  return out
+
+              nb = (len(convs) - 6) // 15
+              with torch.no_grad():
+                  f0 = cv(x)
+                  marks["first"] = f0
+                  y = f0
+                  for _ in range(nb):
+                      y = rrdb(y)
+                  f = f0 + cv(y)
+                  marks["trunk"] = f
+                  f = lr(cv(F.interpolate(f, scale_factor=2, mode="nearest")))
+                  marks["up1"] = f
+                  f = lr(cv(F.interpolate(f, scale_factor=2, mode="nearest")))
+                  marks["up2"] = f
+                  out = cv(lr(cv(f)))
+              return out, marks
+
+
+          def rel(a, b):
+              return float(np.abs(a - b).max() / (np.abs(b).max() + 1e-6))
+
+
+          def convert_pnnx(model, arch, slot, assets):
+              """Architectures that are not ESRGAN (SPAN, ATD, ...): pnnx traces the model, then it is checked."""
+              import ncnn
+              import pnnx
+              import torch
+
+              print(f"architecture: {arch}, converting with pnnx", flush=True)
+              src_param, src_bin = f"{slot}.ncnn.param", f"{slot}.ncnn.bin"
+              for stale in (src_param, src_bin):
+                  if os.path.exists(stale):
+                      os.remove(stale)
+              torch.manual_seed(0)
+              first, second = (torch.rand(1, 3, h, w) for h, w in EXPORT_SHAPES)
+              try:
+                  pnnx.export(model, f"{slot}.pt", (first,), (second,))
+              except Exception as err:
+                  sys.exit(f"pnnx could not export this {arch} model: {type(err).__name__}: {err}")
+              if not (os.path.exists(src_param) and os.path.exists(src_bin)):
+                  sys.exit(f"pnnx made no NCNN files for this {arch} model")
+              with open(src_param) as f:
+                  # pnnx names the input in0 and the output out0; the app uses data and output
+                  text = re.sub(r"\bout0\b", "output", re.sub(r"\bin0\b", "data", f.read()))
+              if not (re.search(r"\bdata\b", text) and re.search(r"\boutput\b", text)):
+                  sys.exit(f"the pnnx graph of this {arch} model has no single input and output")
+              with open(f"{slot}.param", "w") as f:
+                  f.write(text)
+              shutil.copyfile(src_bin, f"{slot}.bin")
+
+              net = ncnn.Net()
+              net.opt.use_vulkan_compute = False
+              net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
+              if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
+                  sys.exit(f"NCNN could not load the {arch} model made by pnnx")
+              worst = 0.0
+              for h, w in CHECK_SIZES:
+                  x = torch.rand(1, 3, h, w)
+                  with torch.no_grad():
+                      want = model(x)[0].numpy()
+                  arr = np.ascontiguousarray(x[0].numpy(), dtype=np.float32)
+                  ex = net.create_extractor()
+                  ex.input("data", ncnn.Mat(arr).clone())
+                  code, out = ex.extract("output")
+                  if code != 0:
+                      sys.exit(f"NCNN could not run the {arch} model at {w}x{h}")
+                  got = np.array(out)
+                  if got.shape != want.shape:
+                      sys.exit(f"{arch} model: output shape {got.shape} differs from {want.shape} at {w}x{h}")
+                  error = rel(got, want)
+                  print(f"{arch} via pnnx, input {w}x{h}: error {error:.5f}", flush=True)
+                  worst = max(worst, error)
+              if not worst < 0.03:
+                  sys.exit(f"the converted {arch} model does not match the original (error {worst:.5f}), so it was not added")
+              os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
+              os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+              print(f"added {arch} model via pnnx")
+
+
+          def convert(path, slot, assets):
+              """Runs in its own process, so one bad model cannot stop the others."""
+              import ncnn
+              import torch
+              from spandrel import ModelLoader
+
+              info = ModelLoader().load_from_file(path)
+              if info.scale != 4 or info.input_channels != 3 or info.output_channels != 3:
+                  sys.exit(f"needs a 4x color model, this one is {info.scale}x")
+              model = info.model.eval()
+              if info.architecture.name != "ESRGAN":
+                  convert_pnnx(model, info.architecture.name, slot, assets)
+                  return
+              convs = []
+              for m in model.modules():
+                  if isinstance(m, torch.nn.Conv2d):
+                      w = m.weight.detach().cpu().numpy().astype("<f4")
+                      b = (m.bias.detach().cpu().numpy() if m.bias is not None
+                           else np.zeros(w.shape[0])).astype("<f4")
+                      convs.append((w, b))
+              torch.manual_seed(0)
+              x = torch.rand(1, 3, 40, 40)
+              with torch.no_grad():
+                  want = model(x)[0].numpy()
+              arr = np.ascontiguousarray(x[0].numpy(), dtype=np.float32)
+
+              def feed():
+                  # NCNN must own its copy: a Mat made straight from a numpy array only points at it
+                  return ncnn.Mat(arr).clone()
+
+              ref, ref_marks = reference(convs, x)
+              structure = rel(ref[0].numpy(), want)
+              print(f"architecture: {info.architecture.name}, layers: {len(convs)}, "
+                    f"plain PyTorch copy vs original: {structure:.5f}")
+              if not structure < 0.01:
+                  print("first layers (out, in):", [tuple(w.shape[:2]) for w, _ in convs[:12]])
+                  sys.exit("the layer order of this model is not what the converter expects")
+
+              for fp16 in (True, False):
+                  for eltwise in (False, True):
+                      try:
+                          param, blob, marks = build_ncnn(convs, fp16, eltwise)
+                      except ValueError as err:
+                          sys.exit(f"{err} (architecture: {info.architecture.name})")
+                      with open(f"{slot}.param", "w") as f:
+                          f.write(param)
+                      with open(f"{slot}.bin", "wb") as f:
+                          f.write(blob)
+                      label = f"variant fp16={fp16} eltwise={eltwise}"
+                      net = ncnn.Net()
+                      net.opt.use_vulkan_compute = False
+                      net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
+                      if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
+                          print(label, ": NCNN could not load it")
+                          continue
+                      ex = net.create_extractor()
+                      ex.input("data", feed())
+                      code, out = ex.extract("output")
+                      if code != 0:
+                          print(label, ": NCNN could not run it")
+                          continue
+                      got = np.array(out)
+                      if got.shape != want.shape:
+                          print(label, f": output shape {got.shape} differs from {want.shape}")
+                          continue
+                      error = rel(got, want)
+                      print(f"{label}: error {error:.5f}")
+                      if error < 0.03:
+                          os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
+                          os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+                          print("added with", label)
+                          return
+                      for name, blob_name in marks.items():
+                          ex2 = net.create_extractor()
+                          ex2.set_light_mode(False)
+                          ex2.input("data", feed())
+                          code, part = ex2.extract(blob_name)
+                          if code == 0:
+                              print(f"   stage {name}: {rel(np.array(part), ref_marks[name][0].numpy()):.5f}")
+              sys.exit("converted model does not match the original, so it was not added")
+
+
+          def main():
+              assets = os.path.abspath("app/src/main/assets")
+              script = os.path.abspath(__file__)
+              work = "/tmp/own-pth"
+              os.makedirs(work, exist_ok=True)
+              repo = os.environ["GITHUB_REPOSITORY"]
+              get = ["gh", "release", "download"]
+              args = ["-R", repo, "-D", work, "-p", "*.pth", "-p", "*.safetensors", "-p", "credit.txt", "--clobber"]
+              if subprocess.run(get + ["models"] + args).returncode != 0:
+                  subprocess.run(get + args)  # no 'models' tag: use the latest release
+              report = {}
+              names = {}
+              added = []
+              for slot in SLOTS:
+                  found = [os.path.join(work, slot + ext) for ext in (".safetensors", ".pth")
+                           if os.path.exists(os.path.join(work, slot + ext))]
+                  if not found:
+                      continue
+                  path = found[0]
+                  names[slot] = os.path.basename(path)
+                  reason_file = os.path.join(work, slot + ".reason")
+                  if os.path.exists(reason_file):
+                      os.remove(reason_file)
+                  print(f"===== {names[slot]} =====", flush=True)
+                  try:
+                      ok = subprocess.run([sys.executable, script, path, slot, assets], cwd=work,
+                                          timeout=PER_MODEL_SECONDS).returncode == 0
+                      reason = ""
+                  except subprocess.TimeoutExpired:
+                      ok = False
+                      reason = f"took longer than {PER_MODEL_SECONDS // 60} minutes"
+                  if ok:
+                      added.append(slot)
+                      report[slot] = f"{names[slot]}: added"
+                  else:
+                      if not reason and os.path.exists(reason_file):
+                          with open(reason_file) as f:
+                              reason = f.read().strip()
+                      report[slot] = f"{names[slot]}: FAILED, see log" + (f" ({reason})" if reason else "")
+              credits_file = os.path.join(assets, "model_credit.txt")
+              existing = ""
+              if os.path.exists(credits_file):
+                  with open(credits_file) as f:
+                      existing = f.read()
+              with open(credits_file, "w") as f:
+                  f.write(merge_credits(existing, added))
+              credit = os.path.join(work, "credit.txt")
+              if os.path.exists(credit):
+                  with open(credit) as src, open(credits_file, "a") as out:
+                      out.write("\n" + src.read())
+              slots = []
+              for slot in SHOW_ORDER:
+                  if slot in added:
+                      slots.append(f"{slot.title()} slot: your model ({names[slot]})")
+                  elif slot in BUILT_IN:
+                      slots.append(f"{slot.title()} slot: {BUILT_IN[slot]}")
+                  else:
+                      slots.append(f"{slot.title()} slot: no model")
+              lines = [report[slot] for slot in SHOW_ORDER if slot in report]
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("\n\n".join(lines or ["No .pth or .safetensors models found in the models release"]) + "\n\n")
+                  f.write("\n\n".join(slots) + "\n")
+
+
+          def run_one(path, slot, assets):
+              """Like convert(), but leaves the reason of a failure in a file for the build summary."""
+              try:
+                  convert(path, slot, assets)
+              except BaseException as err:
+                  why = err.code if isinstance(err, SystemExit) and isinstance(err.code, str) else f"{type(err).__name__}: {err}"
+                  try:
+                      with open(f"{slot}.reason", "w") as f:
+                          f.write(" ".join(str(why).split())[:300])
+                  except OSError:
+                      pass
+                  raise
+
+
+          if __name__ == "__main__":
+              if len(sys.argv) == 4:
+                  run_one(*sys.argv[1:])
+              else:
+                  main()
+          PYEOF
+          python /tmp/convert_models.py
+      - name: Get the licenses
+        run: |
+          L=app/src/main/assets/licenses.txt
+          add() { printf '\n\n===== %s =====\n\n' "$1" >> $L; curl -fsSL "$2" >> $L; }
+          : > $L
+          add "Real-ESRGAN" https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE
+          add "ncnn" https://raw.githubusercontent.com/Tencent/ncnn/20250503/LICENSE.txt
+          add "glslang" https://raw.githubusercontent.com/KhronosGroup/glslang/main/LICENSE.txt
+          add "AndroidX and Kotlin (Apache 2.0)" https://www.apache.org/licenses/LICENSE-2.0.txt
+          cc() { printf '\n\n===== %s =====\n\n' "$1" >> $L; curl -fsSL "$2" >> $L || echo "Full text: $2" >> $L; }
+          cc "CC BY 4.0 (Nomos models by Helaman)" https://creativecommons.org/licenses/by/4.0/legalcode.txt
+          cc "CC BY-NC-SA 4.0 (4x-UltraMix_Smooth by Kim2091, non-commercial)" https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the app
+        run: |
+          set -o pipefail
+          gradle assembleDebug 2>&1 | tee build.log
+      - name: Show errors
+        if: failure()
+        run: |
+          {
+            echo '### Errors'
+            echo '~~~'
+            grep -E -A8 '^e:|error:|What went wrong' build.log | head -n 80
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upscaler-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
