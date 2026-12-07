@@ -3,6 +3,8 @@ package com.oxvenzz.upscaleroffs
 import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -35,6 +37,30 @@ class MainActivity : ComponentActivity() {
         val upscale = findViewById<View>(R.id.upscale)
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
+
+        // Intro: "Oxmo" fades in over the black screen, then the animated shapes appear
+        val intro = findViewById<View>(R.id.intro)
+        val introTitle = findViewById<TextView>(R.id.introTitle)
+        val introSub = findViewById<TextView>(R.id.introSub)
+        if (savedInstanceState == null) {
+            val textWidth = introTitle.paint.measureText("Oxmo")
+            introTitle.paint.shader = LinearGradient(0f, 0f, textWidth, 0f,
+                Color.parseColor("#6C47FF"), Color.parseColor("#00E5FF"), Shader.TileMode.CLAMP)
+            introTitle.alpha = 0f
+            introTitle.scaleX = 0.8f
+            introTitle.scaleY = 0.8f
+            introSub.alpha = 0f
+            introTitle.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(700).start()
+            introSub.animate().alpha(1f).setStartDelay(500).setDuration(500).start()
+            intro.animate().alpha(0f).setStartDelay(1900).setDuration(450)
+                .withEndAction { intro.visibility = View.GONE }.start()
+            intro.setOnClickListener { // tap to skip
+                intro.animate().cancel()
+                intro.visibility = View.GONE
+            }
+        } else {
+            intro.visibility = View.GONE
+        }
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         model.mode = prefs.getString("mode", null) ?: if (prefs.getBoolean("cpuOnly", false)) "cpu" else "auto"
@@ -75,6 +101,11 @@ class MainActivity : ComponentActivity() {
         onTap(cancel) { model.cancel() }
         onTap(save) { model.save() }
         onTap(findViewById(R.id.menu)) { showMenu() }
+        onTap(findViewById(R.id.kill)) {
+            // Close the app completely: remove it from Recents and stop its process (and any work in it)
+            finishAndRemoveTask()
+            window.decorView.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 250)
+        }
 
         lifecycleScope.launch {
             model.state.collect { s ->
@@ -136,7 +167,7 @@ class MainActivity : ComponentActivity() {
             sheet.addView(view, params)
         }
         row("ℹ️   About") {
-            show("About", "Upscaler\nOffline 4x image upscaler\n\nDeveloper: Oxcozmovenzz")
+            show("About", "Oxmo\nOffline 4x image upscaler\n\nDeveloper: Oxcozmovenzz")
         }
         row("📄   Licenses") {
             show("Licenses", asset("model_credit.txt") + "\n\n" + asset("licenses.txt"))
@@ -159,8 +190,13 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, if (model.autoSave) "Auto-save on" else "Auto-save off", Toast.LENGTH_SHORT).show()
         }
         row("⚡   Which model?") {
-            show("Models", "Fast: quickest, less detail.\nHeavy: more detail, much slower.\n" +
-                "Medium and Ultra: available when added by the developer.\n\n" +
+            val installed = assets.list("")?.toSet() ?: emptySet()
+            fun status(name: String) = if ("$name.param" in installed) "" else "  (not added in this build)"
+            show("Models",
+                "Fast" + status("fast") + "\nModel: realesr-general-x4v3 (Real-ESRGAN)\nQuickest, good for everyday photos.\n\n" +
+                "Medium" + status("medium") + "\nModel: 4xNomos8kSC\nMore detail for real photos and people.\n\n" +
+                "Heavy" + status("heavy") + "\nModel: RealESRGAN_x4plus (Real-ESRGAN)\nMore detail, much slower.\n\n" +
+                "Ultra" + status("ultra") + "\nModel: 4x-UltraMix_Smooth\nSmooth, clean result. Slowest.\n\n" +
                 "Processing time depends on your phone and the image size.")
         }
         dialog.setContentView(sheet)
