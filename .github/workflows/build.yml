@@ -595,4 +595,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: upscaler-apk
-          path: app/build/outputs/apk/debug/app-debug.ap
+          path: app/build/outputs/apk/debug/app-debug.apk
