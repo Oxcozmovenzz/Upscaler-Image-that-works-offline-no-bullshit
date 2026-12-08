@@ -507,33 +507,45 @@ jobs:
                   subprocess.run(get + args)  # no 'models' tag: use the latest release
               report = {}
               names = {}
-              added = []
+              done = set()
+              # a slot with both a .safetensors and a .pth file gets two models: slot (safetensors) and slot_pth
+              jobs = []
               for slot in SLOTS:
-                  found = [os.path.join(work, slot + ext) for ext in (".safetensors", ".pth")
+                  files = [os.path.join(work, slot + ext) for ext in (".safetensors", ".pth")
                            if os.path.exists(os.path.join(work, slot + ext))]
-                  if not found:
-                      continue
-                  path = found[0]
-                  names[slot] = os.path.basename(path)
-                  reason_file = os.path.join(work, slot + ".reason")
+                  for index, path in enumerate(files):
+                      jobs.append((slot if index == 0 else slot + "_pth", path))
+              for asset_name, path in jobs:
+                  names[asset_name] = os.path.basename(path)
+                  reason_file = os.path.join(work, asset_name + ".reason")
                   if os.path.exists(reason_file):
                       os.remove(reason_file)
-                  print(f"===== {names[slot]} =====", flush=True)
+                  print(f"===== {names[asset_name]} =====", flush=True)
                   try:
-                      ok = subprocess.run([sys.executable, script, path, slot, assets], cwd=work,
+                      ok = subprocess.run([sys.executable, script, path, asset_name, assets], cwd=work,
                                           timeout=PER_MODEL_SECONDS).returncode == 0
                       reason = ""
                   except subprocess.TimeoutExpired:
                       ok = False
                       reason = f"took longer than {PER_MODEL_SECONDS // 60} minutes"
                   if ok:
-                      added.append(slot)
-                      report[slot] = f"{names[slot]}: added"
+                      done.add(asset_name)
+                      report[asset_name] = f"{names[asset_name]}: added"
                   else:
                       if not reason and os.path.exists(reason_file):
                           with open(reason_file) as f:
                               reason = f.read().strip()
-                      report[slot] = f"{names[slot]}: FAILED, see log" + (f" ({reason})" if reason else "")
+                      report[asset_name] = f"{names[asset_name]}: FAILED, see log" + (f" ({reason})" if reason else "")
+              for slot in SHOW_ORDER:
+                  alt = slot + "_pth"
+                  if slot not in done and alt in done:
+                      # the first file failed but the second one worked: it becomes the model of the slot
+                      for ext in (".param", ".bin"):
+                          os.replace(os.path.join(assets, alt + ext), os.path.join(assets, slot + ext))
+                      done.discard(alt)
+                      done.add(slot)
+                      names[slot] = names[alt]
+              added = [slot for slot in SHOW_ORDER if slot in done]
               credits_file = os.path.join(assets, "model_credit.txt")
               existing = ""
               if os.path.exists(credits_file):
@@ -548,12 +560,15 @@ jobs:
               slots = []
               for slot in SHOW_ORDER:
                   if slot in added:
-                      slots.append(f"{slot.title()} slot: your model ({names[slot]})")
+                      line = f"{slot.title()} slot: your model ({names[slot]})"
+                      if slot + "_pth" in done:
+                          line += f" and {names[slot + '_pth']} (switch in the menu)"
+                      slots.append(line)
                   elif slot in BUILT_IN:
                       slots.append(f"{slot.title()} slot: {BUILT_IN[slot]}")
                   else:
                       slots.append(f"{slot.title()} slot: no model")
-              lines = [report[slot] for slot in SHOW_ORDER if slot in report]
+              lines = [report[key] for slot in SHOW_ORDER for key in (slot, slot + "_pth") if key in report]
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
                   f.write("\n\n".join(lines or ["No .pth or .safetensors models found in the models release"]) + "\n\n")
                   f.write("\n\n".join(slots) + "\n")
