@@ -114,7 +114,9 @@ jobs:
           """Converts fast/medium/heavy/ultra .pth or .safetensors files (4x color models) to NCNN.
 
           ESRGAN / RRDB models: the NCNN graph is written here and the weights are copied in.
-          Every other architecture (SPAN, ATD, Compact, ...): pnnx traces the model.
+          SPAN models: pnnx traces the model.
+          Anything else (for example ATD, a transformer) is refused: pnnx used so much memory on ATD
+          that it killed the whole build runner.
           Either way the result is checked against the original PyTorch model, and a model
           that does not match is NOT added.
           """
@@ -130,6 +132,7 @@ jobs:
           SLOTS = ("fast", "medium", "ultra", "heavy")  # heavy last: the slowest to try never delays the others
           SHOW_ORDER = ("fast", "medium", "heavy", "ultra")
           PER_MODEL_SECONDS = 600
+          PNNX_ARCHITECTURES = ("SPAN",)  # plain convolution networks that pnnx can trace safely
           EXPORT_SHAPES = ((64, 64), (96, 80))  # pnnx needs two sizes to keep the height and width free
           CHECK_SIZES = ((40, 40), (56, 72), (50, 66))  # the app tiles any size, so the result is checked at several
 
@@ -141,8 +144,8 @@ jobs:
                       "converted to NCNN format (changes made). License: " + CC_BY,
               "medium": "Medium model: 4xNomos8kSC by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
                         "https://huggingface.co/Phips/4xNomos8kSC License: " + CC_BY,
-              "heavy": "Heavy model: 4xNomos2_hq_atd by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
-                       "https://huggingface.co/Phips/4xNomos2_hq_atd License: " + CC_BY,
+              "heavy": "Heavy model: 4xNomosWebPhoto_esrgan by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
+                       "https://huggingface.co/Phips/4xNomosWebPhoto_esrgan License: " + CC_BY,
               "ultra": "Ultra model: 4x-UltraMix_Smooth by Kim2091, converted to NCNN format (changes made). "
                        "License listed on the source repository (Kim2091/UltraSharp): CC BY-NC-SA 4.0, non-commercial use only. "
                        "https://creativecommons.org/licenses/by-nc-sa/4.0/",
@@ -337,60 +340,73 @@ jobs:
 
 
           def convert_pnnx(model, arch, slot, assets):
-              """Architectures that are not ESRGAN (SPAN, ATD, ...): pnnx traces the model, then it is checked."""
+              """SPAN: pnnx traces the model, then it is checked against the original at several sizes."""
+              import inspect
+
               import ncnn
               import pnnx
               import torch
 
               print(f"architecture: {arch}, converting with pnnx", flush=True)
               src_param, src_bin = f"{slot}.ncnn.param", f"{slot}.ncnn.bin"
-              for stale in (src_param, src_bin):
-                  if os.path.exists(stale):
-                      os.remove(stale)
               torch.manual_seed(0)
               first, second = (torch.rand(1, 3, h, w) for h, w in EXPORT_SHAPES)
-              try:
-                  pnnx.export(model, f"{slot}.pt", (first,), (second,))
-              except Exception as err:
-                  sys.exit(f"pnnx could not export this {arch} model: {type(err).__name__}: {err}")
-              if not (os.path.exists(src_param) and os.path.exists(src_bin)):
-                  sys.exit(f"pnnx made no NCNN files for this {arch} model")
-              with open(src_param) as f:
-                  # pnnx names the input in0 and the output out0; the app uses data and output
-                  text = re.sub(r"\bout0\b", "output", re.sub(r"\bin0\b", "data", f.read()))
-              if not (re.search(r"\bdata\b", text) and re.search(r"\boutput\b", text)):
-                  sys.exit(f"the pnnx graph of this {arch} model has no single input and output")
-              with open(f"{slot}.param", "w") as f:
-                  f.write(text)
-              shutil.copyfile(src_bin, f"{slot}.bin")
+              # fp16 weights first (smaller file); if they are not accurate enough, fp32 weights
+              variants = (True, False) if "fp16" in inspect.signature(pnnx.export).parameters else (True,)
+              best = None
+              for fp16 in variants:
+                  for stale in (src_param, src_bin):
+                      if os.path.exists(stale):
+                          os.remove(stale)
+                  label = f"{arch} via pnnx, {'fp16' if fp16 else 'fp32'} weights"
+                  try:
+                      if len(variants) == 1:
+                          pnnx.export(model, f"{slot}.pt", (first,), (second,))
+                      else:
+                          pnnx.export(model, f"{slot}.pt", (first,), (second,), fp16=fp16)
+                  except Exception as err:
+                      sys.exit(f"pnnx could not export this {arch} model: {type(err).__name__}: {err}")
+                  if not (os.path.exists(src_param) and os.path.exists(src_bin)):
+                      sys.exit(f"pnnx made no NCNN files for this {arch} model")
+                  with open(src_param) as f:
+                      # pnnx names the input in0 and the output out0; the app uses data and output
+                      text = re.sub(r"\bout0\b", "output", re.sub(r"\bin0\b", "data", f.read()))
+                  if not (re.search(r"\bdata\b", text) and re.search(r"\boutput\b", text)):
+                      sys.exit(f"the pnnx graph of this {arch} model has no single input and output")
+                  with open(f"{slot}.param", "w") as f:
+                      f.write(text)
+                  shutil.copyfile(src_bin, f"{slot}.bin")
 
-              net = ncnn.Net()
-              net.opt.use_vulkan_compute = False
-              net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
-              if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
-                  sys.exit(f"NCNN could not load the {arch} model made by pnnx")
-              worst = 0.0
-              for h, w in CHECK_SIZES:
-                  x = torch.rand(1, 3, h, w)
-                  with torch.no_grad():
-                      want = model(x)[0].numpy()
-                  arr = np.ascontiguousarray(x[0].numpy(), dtype=np.float32)
-                  ex = net.create_extractor()
-                  ex.input("data", ncnn.Mat(arr).clone())
-                  code, out = ex.extract("output")
-                  if code != 0:
-                      sys.exit(f"NCNN could not run the {arch} model at {w}x{h}")
-                  got = np.array(out)
-                  if got.shape != want.shape:
-                      sys.exit(f"{arch} model: output shape {got.shape} differs from {want.shape} at {w}x{h}")
-                  error = rel(got, want)
-                  print(f"{arch} via pnnx, input {w}x{h}: error {error:.5f}", flush=True)
-                  worst = max(worst, error)
-              if not worst < 0.03:
-                  sys.exit(f"the converted {arch} model does not match the original (error {worst:.5f}), so it was not added")
-              os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
-              os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
-              print(f"added {arch} model via pnnx")
+                  net = ncnn.Net()
+                  net.opt.use_vulkan_compute = False
+                  net.opt.use_fp16_packed = net.opt.use_fp16_storage = net.opt.use_fp16_arithmetic = False
+                  if net.load_param(f"{slot}.param") != 0 or net.load_model(f"{slot}.bin") != 0:
+                      sys.exit(f"NCNN could not load the {arch} model made by pnnx")
+                  worst = 0.0
+                  for h, w in CHECK_SIZES:
+                      x = torch.rand(1, 3, h, w)
+                      with torch.no_grad():
+                          want = model(x)[0].numpy()
+                      arr = np.ascontiguousarray(x[0].numpy(), dtype=np.float32)
+                      ex = net.create_extractor()
+                      ex.input("data", ncnn.Mat(arr).clone())
+                      code, out = ex.extract("output")
+                      if code != 0:
+                          sys.exit(f"NCNN could not run the {arch} model at {w}x{h}")
+                      got = np.array(out)
+                      if got.shape != want.shape:
+                          sys.exit(f"{arch} model: output shape {got.shape} differs from {want.shape} at {w}x{h}")
+                      error = rel(got, want)
+                      mean_error = float(np.abs(got - want).mean() / (np.abs(want).mean() + 1e-6))
+                      print(f"{label}, input {w}x{h}: max error {error:.5f}, mean error {mean_error:.5f}", flush=True)
+                      worst = max(worst, error)
+                  best = worst if best is None else min(best, worst)
+                  if worst < 0.03:
+                      os.replace(f"{slot}.param", os.path.join(assets, f"{slot}.param"))
+                      os.replace(f"{slot}.bin", os.path.join(assets, f"{slot}.bin"))
+                      print(f"added {arch} model via pnnx ({'fp16' if fp16 else 'fp32'} weights)")
+                      return
+              sys.exit(f"the converted {arch} model does not match the original (best error {best:.5f}), so it was not added")
 
 
           def convert(path, slot, assets):
@@ -403,8 +419,12 @@ jobs:
               if info.scale != 4 or info.input_channels != 3 or info.output_channels != 3:
                   sys.exit(f"needs a 4x color model, this one is {info.scale}x")
               model = info.model.eval()
-              if info.architecture.name != "ESRGAN":
-                  convert_pnnx(model, info.architecture.name, slot, assets)
+              arch = info.architecture.name
+              if arch != "ESRGAN":
+                  if arch not in PNNX_ARCHITECTURES:
+                      sys.exit(f"{arch} models are not supported here (only ESRGAN and SPAN); transformer models such as "
+                               f"ATD cannot be converted for NCNN")
+                  convert_pnnx(model, arch, slot, assets)
                   return
               convs = []
               for m in model.modules():
