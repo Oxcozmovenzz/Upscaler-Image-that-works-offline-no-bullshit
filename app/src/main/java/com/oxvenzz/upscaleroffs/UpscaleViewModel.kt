@@ -20,6 +20,9 @@ class UpscaleViewModel(app: Application) : AndroidViewModel(app) {
     var autoSave: Boolean
         get() = UpscaleEngine.autoSave
         set(value) { UpscaleEngine.autoSave = value }
+    var format: String
+        get() = UpscaleEngine.format
+        set(value) { UpscaleEngine.format = value }
 
     fun pick(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) { UpscaleEngine.pick(getApplication(), uri) }

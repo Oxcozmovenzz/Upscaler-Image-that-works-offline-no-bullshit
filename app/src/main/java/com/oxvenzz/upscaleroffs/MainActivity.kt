@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         model.mode = prefs.getString("mode", null) ?: if (prefs.getBoolean("cpuOnly", false)) "cpu" else "auto"
         model.autoSave = prefs.getBoolean("autoSave", true)
+        model.format = prefs.getString("format", null) ?: "safetensors"
 
         val installed = assets.list("")?.toSet() ?: emptySet()
         val ids = mapOf("fast" to R.id.fast, "medium" to R.id.medium,
@@ -189,14 +190,31 @@ class MainActivity : ComponentActivity() {
             getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("autoSave", model.autoSave).apply()
             Toast.makeText(this, if (model.autoSave) "Auto-save on" else "Auto-save off", Toast.LENGTH_SHORT).show()
         }
+        row("\uD83D\uDCE6   Medium file: .${model.format} (tap to change)") {
+            val installed = assets.list("")?.toSet() ?: emptySet()
+            if ("medium_pth.param" !in installed) {
+                Toast.makeText(this, "The .pth version is not in this build", Toast.LENGTH_SHORT).show()
+            } else {
+                model.format = if (model.format == "pth") "safetensors" else "pth"
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("format", model.format).apply()
+                Toast.makeText(this, "Medium: .${model.format}", Toast.LENGTH_SHORT).show()
+            }
+        }
         row("⚡   Which model?") {
             val installed = assets.list("")?.toSet() ?: emptySet()
             fun status(name: String) = if ("$name.param" in installed) "" else "  (not added in this build)"
+            fun called(title: String): String {
+                val found = modelOf(title)
+                return if (found.isEmpty()) "" else "Model: $found\n"
+            }
+            val twoFiles = if ("medium_pth.param" in installed)
+                "Two files of this model: .safetensors and .pth (choose in the menu).\n" else ""
             show("Models",
-                "Fast" + status("fast") + "\nQuickest.\n\n" +
-                "Medium" + status("medium") + "\nMore detail, slower.\n\n" +
-                "Heavy" + status("heavy") + "\nMost detail, much slower.\n\n" +
-                "Ultra" + status("ultra") + "\nModel: 4x-UltraMix_Smooth\nSmooth, clean result. Slowest.\n\n" +
+                "Fast" + status("fast") + "\n" + called("Fast") + "Quickest.\n\n" +
+                "Medium" + status("medium") + "\n" + called("Medium") + twoFiles + "Detailed photo result.\n\n" +
+                "Heavy" + status("heavy") + "\n" + called("Heavy") + "Photo restoration (noise, blur, compression).\n\n" +
+                "Ultra" + status("ultra") + "\n" + called("Ultra") + "Smooth, clean result.\n\n" +
+                "Medium, Heavy and Ultra run at about the same speed; Fast is quicker. " +
                 "Processing time depends on your phone and the image size.")
         }
         dialog.setContentView(sheet)
@@ -207,6 +225,12 @@ class MainActivity : ComponentActivity() {
         }
         dialog.show()
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    /** Model name from the credits text: "Medium model: 4xNomos8kSC by ..." gives "4xNomos8kSC". */
+    private fun modelOf(title: String): String {
+        val match = Regex("^$title model: (\\S+)", RegexOption.MULTILINE).find(asset("model_credit.txt"))
+        return match?.groupValues?.get(1) ?: ""
     }
 
     private fun asset(name: String): String =

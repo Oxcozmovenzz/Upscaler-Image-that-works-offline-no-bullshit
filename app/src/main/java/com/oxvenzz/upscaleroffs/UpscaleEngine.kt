@@ -34,6 +34,7 @@ object UpscaleEngine {
     @Volatile var model = "fast" // fast, medium, heavy or ultra
     @Volatile var mode = "auto"  // auto, hybrid (CPU+GPU), gpu or cpu
     @Volatile var autoSave = true
+    @Volatile var format = "safetensors" // which file the Medium model comes from: safetensors or pth
     @Volatile var visible = true // is the app on screen?
     @Volatile var focused = true // does the app window have focus? (false during Home, Recents, notification panel)
     @Volatile private var cancelled = false
@@ -71,6 +72,13 @@ object UpscaleEngine {
         } catch (e: Throwable) {
             update { copy(busy = false, message = e.message ?: "Save failed") }
         }
+    }
+
+    /** The model files to load: "medium_pth" when the .pth version is chosen and is in this build. */
+    private fun assetFor(context: Context, slot: String): String {
+        if (format != "pth") return slot
+        val installed = context.assets.list("")?.toSet() ?: emptySet()
+        return if ("${slot}_pth.param" in installed) "${slot}_pth" else slot
     }
 
     /** Returns a mask: 1 = processor model ready, 2 = graphics chip model ready. */
@@ -148,7 +156,7 @@ object UpscaleEngine {
     fun run(context: Context) {
         val src = _state.value.input ?: return
         if (!lock.tryLock()) return
-        val name = model
+        val name = assetFor(context, model)
         cancelled = false
         update { copy(busy = true, working = true, progress = 0f, output = null, preview = null,
             message = null, device = "", eta = "", saved = false) }
