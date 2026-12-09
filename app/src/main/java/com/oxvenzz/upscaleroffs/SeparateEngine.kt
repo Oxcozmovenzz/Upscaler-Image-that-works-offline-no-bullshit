@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaMetadataRetriever
@@ -105,6 +106,7 @@ object SeparateEngine {
     fun importModel(context: Context, uri: Uri) {
         if (_state.value.busy) return
         update { copy(busy = true, working = false, progress = 0f, eta = "", message = "Copying the model...") }
+        CrashLog.stage(context, "copying a model file")
         val dir = File(context.filesDir, "models").apply { mkdirs() }
         val tmp = File(dir, "import.tmp")
         try {
@@ -134,20 +136,40 @@ object SeparateEngine {
             }
             check(copied > 20_000_000L) { "that file is too small to be a Demucs model" }
             update { copy(progress = 1f, message = "Checking the model...") }
-            val probe = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
-            }
-            val stems = OrtEnvironment.getEnvironment().createSession(tmp.absolutePath, probe).use { inspect(it).stems }
+            // Only the header is read (no weights are loaded), so this needs almost no memory
+            val shape = OnnxHeader.outputShape(tmp)
+            require(shape.size == 4 && shape[0] == 1L && shape[2] == 2L && shape[1] > 0) { "this is not a Demucs stereo model" }
+            val stems = shape[1].toInt()
             require(stems == 4 || stems == 6) { "it has $stems stems; only 4-stem and 6-stem models work" }
             val target = modelFile(context, stems == 6)
             target.delete()
             check(tmp.renameTo(target)) { "could not store the model" }
+            CrashLog.stage(context, "")
             update { copy(busy = false, progress = 0f, message = "$stems-stem model is ready", modelsChanged = modelsChanged + 1) }
         } catch (e: Throwable) {
             tmp.delete()
+            CrashLog.stage(context, "")
             update { copy(busy = false, progress = 0f, message = "Model not added: ${e.message ?: e.javaClass.simpleName}") }
         }
+    }
+
+    private fun totalRam(context: Context): Long {
+        val info = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
+        return info.totalMem
+    }
+
+    /**
+     * Processor threads for the model. The photo upscaler measures the best thread count once per phone and
+     * remembers it; the same number suits this model. Without that measurement all cores are used.
+     */
+    private fun threadsFor(context: Context, level: Int): Int {
+        val counted = try { NativeUpscaler.cpuCores() } catch (_: Throwable) { 0 }
+        val cores = if (counted > 0) counted else Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val tuned = prefs.getInt("cpuThreads_v1_${Build.HARDWARE}_$cores", 0)
+        val base = if (tuned in 1..cores) tuned else cores
+        return if (level >= 2) minOf(base, 4) else base
     }
 
     private fun safeName(name: String): String {
@@ -184,7 +206,21 @@ object SeparateEngine {
             return
         }
         cancelled = false
-        update { copy(busy = true, working = true, progress = 0f, eta = "", message = "Reading the song...", stems = emptyList()) }
+        // Memory level: 0 = ONNX Runtime defaults, 1 = low memory (no allocator arena), 2 = lowest memory.
+        // Phones with less than about 6.5 GB start at 1. If the last separation ended without finishing,
+        // Android closed the app (almost always for memory), so the level goes up one step and stays there.
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        var tier = prefs.getInt("sepTier", 0)
+        var note = ""
+        if (prefs.getBoolean("sepRunning", false)) {
+            tier = (tier + 1).coerceAtMost(2)
+            prefs.edit().putInt("sepTier", tier).commit()
+            note = "Android closed the app during the last separation, so lower memory settings are used now. "
+        }
+        val level = maxOf(tier, if (totalRam(context) < 6_500_000_000L) 1 else 0)
+        prefs.edit().putBoolean("sepRunning", true).commit()
+        CrashLog.stage(context, "separating: reading the song")
+        update { copy(busy = true, working = true, progress = 0f, eta = "", message = note + "Reading the song...", stems = emptyList()) }
         val resolver = context.contentResolver
         val created = ArrayList<Uri>()
         val outputs = ArrayList<OutputStream>()
@@ -196,11 +232,17 @@ object SeparateEngine {
                 update { copy(message = "Cancelled") }
                 return
             }
-            update { copy(message = "Loading the model...") }
+            update { copy(message = note + "Loading the model...") }
+            CrashLog.stage(context, "separating: loading the model")
             val env = OrtEnvironment.getEnvironment()
             val options = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setIntraOpNumThreads(threadsFor(context, level))
+                setOptimizationLevel(
+                    if (level >= 2) OrtSession.SessionOptions.OptLevel.NO_OPT else OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                if (level >= 1) {
+                    setCPUArenaAllocator(false)          // hands memory back instead of keeping a big pool
+                    setMemoryPatternOptimization(false)
+                }
             }
             env.createSession(file.absolutePath, options).use { session ->
                 val info = inspect(session)
@@ -232,6 +274,7 @@ object SeparateEngine {
                 val scratch = ByteArray(1 shl 16)
                 val pieceStart = SystemClock.elapsedRealtime()
                 update { copy(message = null, progress = 0f) }
+                CrashLog.stage(context, "separating: first piece")
                 val completed = StemStream.run(
                     total = total, seg = seg, stride = stride, stems = stems,
                     load = { offset, into ->
@@ -262,6 +305,7 @@ object SeparateEngine {
                     progress = { done, count ->
                         val seconds = (SystemClock.elapsedRealtime() - pieceStart) / 1000.0
                         val left = seconds / done * (count - done)
+                        CrashLog.stage(context, "separating: piece $done of $count")
                         update { copy(progress = done.toFloat() / count, eta = etaText(left)) }
                     },
                     cancelled = { cancelled }
@@ -281,7 +325,8 @@ object SeparateEngine {
                     .sortedBy { SHOW_ORDER.indexOf(it.name) }
                 val seconds = (SystemClock.elapsedRealtime() - started) / 1000
                 val took = if (seconds < 90) "$seconds s" else "${seconds / 60} min ${seconds % 60} s"
-                update { copy(stems = files, progress = 1f, eta = "", message = "Done in $took. Saved to $folder") }
+                val memoryNote = when (level) { 0 -> ""; 1 -> " (low-memory settings)"; else -> " (lowest-memory settings)" }
+                update { copy(stems = files, progress = 1f, eta = "", message = note + "Done in $took$memoryNote. Saved to $folder") }
             }
         } catch (e: Throwable) {
             val text = when (e) {
@@ -290,6 +335,8 @@ object SeparateEngine {
             }
             update { copy(message = "Failed: $text") }
         } finally {
+            prefs.edit().putBoolean("sepRunning", false).commit()
+            CrashLog.stage(context, "")
             outputs.forEach { try { it.close() } catch (_: Throwable) {} }
             if (!finished) created.forEach { try { resolver.delete(it, null, null) } catch (_: Throwable) {} }
             update { copy(busy = false, working = false, eta = "") }

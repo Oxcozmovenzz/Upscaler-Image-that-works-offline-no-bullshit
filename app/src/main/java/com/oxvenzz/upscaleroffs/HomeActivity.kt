@@ -20,6 +20,7 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
+        if (savedInstanceState == null) CrashLog.showLast(this)
         val shapes = findViewById<ShapesView>(R.id.shapes)
 
         val title = findViewById<TextView>(R.id.homeTitle)
@@ -68,6 +69,7 @@ class HomeActivity : ComponentActivity() {
         onTap(findViewById(R.id.menu)) { showMenu() }
         onTap(findViewById(R.id.kill)) {
             // Close the app completely: remove it from Recents and stop its process (and any work in it)
+            CrashLog.userKill(this)
             finishAndRemoveTask()
             window.decorView.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 250)
         }

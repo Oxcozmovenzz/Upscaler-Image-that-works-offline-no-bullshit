@@ -38,6 +38,7 @@ class SeparateActivity : ComponentActivity() {
     }
 
     private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        CrashLog.stage(this@SeparateActivity, "")
         if (uri != null) {
             Thread { SeparateEngine.importModel(applicationContext, uri) }.also { it.name = "import-model" }.start()
         }
@@ -48,6 +49,7 @@ class SeparateActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_separate)
+        if (savedInstanceState == null) CrashLog.showLast(this)
         val shapes = findViewById<ShapesView>(R.id.shapes)
         val songInfo = findViewById<TextView>(R.id.songInfo)
         val modelInfo = findViewById<TextView>(R.id.modelInfo)
@@ -120,7 +122,10 @@ class SeparateActivity : ComponentActivity() {
         onTap(pick) {
             songPicker.launch(arrayOf("audio/*", "video/*"))
         }
-        onTap(importModel) { modelPicker.launch(arrayOf("*/*")) }
+        onTap(importModel) {
+            CrashLog.stage(this, "choosing a model file")
+            modelPicker.launch(arrayOf("*/*"))
+        }
         onTap(run) {
             stopPlayer()
             val context = applicationContext
@@ -132,6 +137,7 @@ class SeparateActivity : ComponentActivity() {
         onTap(findViewById(R.id.home)) { finish() }
         onTap(findViewById(R.id.kill)) {
             // Close the app completely: remove it from Recents and stop its process (and any work in it)
+            CrashLog.userKill(this)
             finishAndRemoveTask()
             window.decorView.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 250)
         }
