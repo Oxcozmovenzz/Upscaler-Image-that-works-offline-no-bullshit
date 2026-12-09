@@ -59,7 +59,6 @@ jobs:
             echo "Heavy model: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Heavy model: realesrgan-x4plus from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause)" >> $D/model_credit.txt
-            echo "Heavy model: realesrgan-x4plus" >> "$GITHUB_STEP_SUMMARY"
           fi
           for m in heavy; do test -s $D/$m.param && test -s $D/$m.bin; done
       - uses: actions/setup-python@v5
