@@ -355,7 +355,48 @@ jobs:
                           head, tail = torch.split(x, [m.idx, x.size(1) - m.idx], dim=1)
                           return torch.cat([m.conv(head), tail], dim=1)
                       m.forward = forward
+              # RealPLKSR adds the input back with torch.repeat_interleave(x, 16, dim=1), which NCNN does not have.
+              # The same thing is a fixed 1x1 convolution: output channel o is input channel o // 16.
+              if hasattr(clone, "repeat_op") or hasattr(clone, "feats"):
+                  repeat_conv = torch.nn.Conv2d(3, 48, 1, bias=False)
+                  weight = torch.zeros(48, 3, 1, 1)
+                  for o in range(48):
+                      weight[o, o // 16, 0, 0] = 1.0
+                  with torch.no_grad():
+                      repeat_conv.weight.copy_(weight)
+                  repeat_conv.weight.requires_grad_(False)
+                  clone.add_module("repeat_conv", repeat_conv.eval())
+                  if hasattr(clone, "repeat_op"):
+                      clone.repeat_op = lambda x: clone.repeat_conv(x)
               return clone
+
+
+          class swap_repeat_interleave:
+              """While exporting, torch.repeat_interleave(x, 16, dim=1) on a 3 channel tensor uses the 1x1 convolution."""
+
+              def __init__(self, clone):
+                  self.clone = clone
+
+              def __enter__(self):
+                  import torch
+
+                  self.original = torch.repeat_interleave
+                  clone, original = self.clone, self.original
+
+                  def replacement(x, repeats=None, dim=None, **kwargs):
+                      if (hasattr(clone, "repeat_conv") and isinstance(repeats, int) and repeats == 16 and dim == 1
+                              and isinstance(x, torch.Tensor) and x.dim() == 4 and x.size(1) == 3):
+                          return clone.repeat_conv(x)
+                      return original(x, repeats, dim=dim, **kwargs)
+
+                  torch.repeat_interleave = replacement
+                  return self
+
+              def __exit__(self, *exc):
+                  import torch
+
+                  torch.repeat_interleave = self.original
+                  return False
 
 
           def convert_pnnx(model, arch, slot, assets):
@@ -380,10 +421,11 @@ jobs:
                           os.remove(stale)
                   label = f"{arch} via pnnx, {'fp16' if fp16 else 'fp32'} weights"
                   try:
-                      if len(variants) == 1:
-                          pnnx.export(export_model, f"{slot}.pt", (first,), (second,))
-                      else:
-                          pnnx.export(export_model, f"{slot}.pt", (first,), (second,), fp16=fp16)
+                      with swap_repeat_interleave(export_model):
+                          if len(variants) == 1:
+                              pnnx.export(export_model, f"{slot}.pt", (first,), (second,))
+                          else:
+                              pnnx.export(export_model, f"{slot}.pt", (first,), (second,), fp16=fp16)
                   except Exception as err:
                       sys.exit(f"pnnx could not export this {arch} model: {type(err).__name__}: {err}")
                   if not (os.path.exists(src_param) and os.path.exists(src_bin)):
