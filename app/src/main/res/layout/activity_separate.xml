@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <com.oxvenzz.upscaleroffs.ShapesView android:id="@+id/shapes"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp"
+            android:orientation="horizontal">
+            <TextView android:id="@+id/kill" android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:gravity="center" android:paddingLeft="18dp" android:paddingRight="18dp"
+                android:background="@drawable/chip" android:text="✕  Kill"
+                android:textSize="15sp" android:textColor="#FFFFFF" />
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <TextView android:id="@+id/home" android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:gravity="center" android:paddingLeft="18dp" android:paddingRight="18dp"
+                android:background="@drawable/chip" android:text="‹  Home"
+                android:textSize="15sp" android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:gravity="center"
+            android:text="Separate music" android:textSize="24sp" android:textStyle="bold"
+            android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/songInfo" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="4dp"
+            android:gravity="center" android:textSize="15sp" android:textColor="#FFFFFF"
+            android:text="No song chosen" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:gravity="center"
+            android:textColor="#BBBBBB" android:textSize="12sp"
+            android:text="Processing time depends on your phone (processor, memory) and the length of the song." />
+
+        <RadioGroup android:id="@+id/modeGroup" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+            <RadioButton android:id="@+id/stems4" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="4 stems" />
+            <RadioButton android:id="@+id/stems6" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="6 stems (+ guitar, piano)" />
+        </RadioGroup>
+        <RadioGroup android:id="@+id/qualityGroup" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+            <RadioButton android:id="@+id/quick" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Quick" />
+            <RadioButton android:id="@+id/best" android:layout_width="0dp"
+                android:layout_height="40dp" android:layout_weight="1"
+                android:layout_margin="3dp" android:button="@null"
+                android:background="@drawable/chip" android:gravity="center"
+                android:textColor="#FFFFFF" android:textSize="13sp" android:text="Best" />
+        </RadioGroup>
+
+        <TextView android:id="@+id/modelInfo" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="6dp"
+            android:gravity="center" android:textColor="#BBBBBB" android:textSize="12sp" />
+        <Button android:id="@+id/importModel" android:layout_width="match_parent"
+            android:layout_height="44dp" android:layout_marginTop="6dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:textSize="13sp" android:textAllCaps="false"
+            android:text="Import model file" />
+
+        <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:max="100" android:progressTint="#00E5FF" />
+        <TextView android:id="@+id/message" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center"
+            android:textColor="#FFFFFF" />
+
+        <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:fillViewport="true">
+            <LinearLayout android:id="@+id/stemList" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+        </ScrollView>
+
+        <Button android:id="@+id/pick" android:layout_width="match_parent"
+            android:layout_height="52dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Choose song" />
+        <LinearLayout android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button android:id="@+id/cancel" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="52dp" android:layout_marginTop="8dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/btn" android:textColor="#FFFFFF"
+                android:text="Cancel" />
+            <Button android:id="@+id/run" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="52dp" android:layout_marginTop="8dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn" android:textColor="#FFFFFF"
+                android:text="Separate" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

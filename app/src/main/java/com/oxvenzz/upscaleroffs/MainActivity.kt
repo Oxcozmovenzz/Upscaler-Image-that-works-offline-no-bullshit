@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
         val intro = findViewById<View>(R.id.intro)
         val introTitle = findViewById<TextView>(R.id.introTitle)
         val introSub = findViewById<TextView>(R.id.introSub)
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && intent.getBooleanExtra("intro", false)) {
             val textWidth = introTitle.paint.measureText("Oxmo")
             introTitle.paint.shader = LinearGradient(0f, 0f, textWidth, 0f,
                 Color.parseColor("#6C47FF"), Color.parseColor("#00E5FF"), Shader.TileMode.CLAMP)

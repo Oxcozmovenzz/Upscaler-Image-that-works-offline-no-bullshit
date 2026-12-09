@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <com.oxvenzz.upscaleroffs.ShapesView android:id="@+id/shapes"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp"
+            android:orientation="horizontal">
+            <TextView android:id="@+id/kill" android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:gravity="center" android:paddingLeft="18dp" android:paddingRight="18dp"
+                android:background="@drawable/chip" android:text="✕  Kill"
+                android:textSize="15sp" android:textColor="#FFFFFF" />
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <TextView android:id="@+id/menu" android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:gravity="center" android:paddingLeft="18dp" android:paddingRight="18dp"
+                android:background="@drawable/chip" android:text="☰  Menu"
+                android:textSize="15sp" android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+        <TextView android:id="@+id/homeTitle" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center"
+            android:text="Oxmo" android:textSize="56sp" android:textStyle="bold"
+            android:letterSpacing="0.12" android:textColor="#FFFFFF" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:gravity="center"
+            android:text="Offline tools, nothing leaves your phone"
+            android:textSize="13sp" android:textColor="#99FFFFFF" />
+
+        <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+        <Button android:id="@+id/openUpscale" android:layout_width="match_parent"
+            android:layout_height="92dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:textSize="18sp" android:textAllCaps="false"
+            android:text="Upscale photos\n4x, with your own models" />
+        <Button android:id="@+id/openSeparate" android:layout_width="match_parent"
+            android:layout_height="92dp" android:layout_marginTop="12dp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:textSize="18sp" android:textAllCaps="false"
+            android:text="Separate music\nvocals, drums, bass and more" />
+        <View android:layout_width="match_parent" android:layout_height="24dp" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/intro" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:background="#000000"
+        android:clickable="true" android:focusable="true"
+        android:gravity="center" android:orientation="vertical">
+        <TextView android:id="@+id/introTitle" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="Oxmo"
+            android:textSize="64sp" android:textStyle="bold" android:letterSpacing="0.12"
+            android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/introSub" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginTop="10dp"
+            android:text="by Oxcozmovenzz" android:textSize="14sp"
+            android:letterSpacing="0.2" android:textColor="#99FFFFFF" />
+    </LinearLayout>
+</FrameLayout>
