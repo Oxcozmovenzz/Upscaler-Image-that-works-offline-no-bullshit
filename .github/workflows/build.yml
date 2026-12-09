@@ -114,7 +114,7 @@ jobs:
           """Converts fast/medium/heavy/ultra .pth or .safetensors files (4x color models) to NCNN.
 
           ESRGAN / RRDB models: the NCNN graph is written here and the weights are copied in.
-          SPAN models: pnnx traces the model.
+          SPAN and RealPLKSR models: pnnx traces the model.
           Anything else (for example ATD, a transformer) is refused: pnnx used so much memory on ATD
           that it killed the whole build runner.
           Either way the result is checked against the original PyTorch model, and a model
@@ -132,7 +132,7 @@ jobs:
           SLOTS = ("fast", "medium", "ultra", "heavy")  # heavy last: the slowest to try never delays the others
           SHOW_ORDER = ("fast", "medium", "heavy", "ultra")
           PER_MODEL_SECONDS = 600
-          PNNX_ARCHITECTURES = ("SPAN",)  # plain convolution networks that pnnx can trace safely
+          PNNX_ARCHITECTURES = ("SPAN", "RealPLKSR")  # plain convolution networks that pnnx can trace safely
           EXPORT_SHAPES = ((64, 64), (96, 80))  # pnnx needs two sizes to keep the height and width free
           CHECK_SIZES = ((40, 40), (56, 72), (50, 66))  # the app tiles any size, so the result is checked at several
 
@@ -146,9 +146,8 @@ jobs:
                         "https://huggingface.co/Phips/4xNomos8kSC License: " + CC_BY,
               "heavy": "Heavy model: 4xNomosWebPhoto_esrgan by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
                        "https://huggingface.co/Phips/4xNomosWebPhoto_esrgan License: " + CC_BY,
-              "ultra": "Ultra model: 4x-UltraMix_Smooth by Kim2091, converted to NCNN format (changes made). "
-                       "License listed on the source repository (Kim2091/UltraSharp): CC BY-NC-SA 4.0, non-commercial use only. "
-                       "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+              "ultra": "Ultra model: 4xNomosWebPhoto_RealPLKSR by Helaman (Philip Hofmann), CC BY 4.0, converted to NCNN format (changes made). "
+                       "https://huggingface.co/Phips/4xNomosWebPhoto_RealPLKSR License: " + CC_BY,
           }
 
 
@@ -339,8 +338,28 @@ jobs:
               return float(np.abs(a - b).max() / (np.abs(b).max() + 1e-6))
 
 
+          def copy_for_pnnx(model):
+              """A copy of the model that pnnx can trace. The original stays untouched as the reference.
+
+              RealPLKSR's partial convolution writes into a slice of its input in place when it runs in
+              eval mode, which pnnx cannot trace. Split + concat is the same math without the in-place write.
+              """
+              import copy
+
+              import torch
+
+              clone = copy.deepcopy(model).eval()
+              for m in clone.modules():
+                  if type(m).__name__ == "PLKConv2d" and hasattr(m, "conv") and hasattr(m, "idx"):
+                      def forward(x, m=m):
+                          head, tail = torch.split(x, [m.idx, x.size(1) - m.idx], dim=1)
+                          return torch.cat([m.conv(head), tail], dim=1)
+                      m.forward = forward
+              return clone
+
+
           def convert_pnnx(model, arch, slot, assets):
-              """SPAN: pnnx traces the model, then it is checked against the original at several sizes."""
+              """SPAN and RealPLKSR: pnnx traces the model, then it is checked against the original at several sizes."""
               import inspect
 
               import ncnn
@@ -351,6 +370,7 @@ jobs:
               src_param, src_bin = f"{slot}.ncnn.param", f"{slot}.ncnn.bin"
               torch.manual_seed(0)
               first, second = (torch.rand(1, 3, h, w) for h, w in EXPORT_SHAPES)
+              export_model = copy_for_pnnx(model)
               # fp16 weights first (smaller file); if they are not accurate enough, fp32 weights
               variants = (True, False) if "fp16" in inspect.signature(pnnx.export).parameters else (True,)
               best = None
@@ -361,9 +381,9 @@ jobs:
                   label = f"{arch} via pnnx, {'fp16' if fp16 else 'fp32'} weights"
                   try:
                       if len(variants) == 1:
-                          pnnx.export(model, f"{slot}.pt", (first,), (second,))
+                          pnnx.export(export_model, f"{slot}.pt", (first,), (second,))
                       else:
-                          pnnx.export(model, f"{slot}.pt", (first,), (second,), fp16=fp16)
+                          pnnx.export(export_model, f"{slot}.pt", (first,), (second,), fp16=fp16)
                   except Exception as err:
                       sys.exit(f"pnnx could not export this {arch} model: {type(err).__name__}: {err}")
                   if not (os.path.exists(src_param) and os.path.exists(src_bin)):
@@ -422,7 +442,7 @@ jobs:
               arch = info.architecture.name
               if arch != "ESRGAN":
                   if arch not in PNNX_ARCHITECTURES:
-                      sys.exit(f"{arch} models are not supported here (only ESRGAN and SPAN); transformer models such as "
+                      sys.exit(f"{arch} models are not supported here (only ESRGAN, SPAN and RealPLKSR); transformer models such as "
                                f"ATD cannot be converted for NCNN")
                   convert_pnnx(model, arch, slot, assets)
                   return
@@ -606,7 +626,6 @@ jobs:
           add "AndroidX and Kotlin (Apache 2.0)" https://www.apache.org/licenses/LICENSE-2.0.txt
           cc() { printf '\n\n===== %s =====\n\n' "$1" >> $L; curl -fsSL "$2" >> $L || echo "Full text: $2" >> $L; }
           cc "CC BY 4.0 (Nomos models by Helaman)" https://creativecommons.org/licenses/by/4.0/legalcode.txt
-          cc "CC BY-NC-SA 4.0 (4x-UltraMix_Smooth by Kim2091, non-commercial)" https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
