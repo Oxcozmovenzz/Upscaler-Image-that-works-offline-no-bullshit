@@ -657,6 +657,61 @@ jobs:
                   main()
           PYEOF
           python /tmp/convert_models.py
+      - name: Separation models (download once, check, keep in a release)
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          trap 'echo "Separation models: FAILED, see the log of this step" >> "$GITHUB_STEP_SUMMARY"' ERR
+          R=${{ github.repository }}
+          URL4=https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx
+          URL6=https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx
+          LINKS="Separation models for the app (Separate screen, Import model file):
+          https://github.com/$R/releases/download/stem-models/htdemucs.onnx
+          https://github.com/$R/releases/download/stem-models/htdemucs_6s.onnx"
+          have=$(gh release view stem-models -R "$R" --json assets -q '.assets[].name' 2>/dev/null || true)
+          if echo "$have" | grep -qx htdemucs.onnx && echo "$have" | grep -qx htdemucs_6s.onnx; then
+            printf '\n\n%s\n' "Separation models are already in the stem-models release. $LINKS" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir -p /tmp/stems
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/stems/htdemucs.onnx "$URL4"
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/stems/htdemucs_6s.onnx "$URL6"
+          pip install onnxruntime numpy
+          cat > /tmp/check_stems.py <<'PYEOF2'
+          """Loads a Demucs ONNX model, runs one 7.8 s piece and checks what comes out."""
+          import sys
+          import numpy as np
+          import onnxruntime as ort
+
+          path, expect = sys.argv[1], int(sys.argv[2])
+          options = ort.SessionOptions()
+          options.intra_op_num_threads = 4
+          session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+          inp, out = session.get_inputs()[0], session.get_outputs()[0]
+          print("input", inp.name, inp.shape, inp.type, "| output", out.name, out.shape, out.type, flush=True)
+          seg = inp.shape[2] if isinstance(inp.shape[2], int) else 343980
+          rng = np.random.default_rng(0)
+          t = np.arange(seg) / 44100.0
+          left = 0.3 * np.sin(2 * np.pi * 220 * t) + 0.2 * np.sin(2 * np.pi * 3000 * t) + 0.05 * rng.standard_normal(seg)
+          right = 0.3 * np.sin(2 * np.pi * 330 * t) + 0.2 * np.sin(2 * np.pi * 5000 * t) + 0.05 * rng.standard_normal(seg)
+          mix = np.stack([left, right]).astype(np.float32)[None]
+          stems = session.run([out.name], {inp.name: mix})[0]
+          print("output shape", stems.shape, flush=True)
+          assert stems.ndim == 4 and stems.shape[0] == 1 and stems.shape[2] == 2 and stems.shape[3] == seg, "unexpected output shape"
+          assert stems.shape[1] == expect, f"expected {expect} stems, got {stems.shape[1]}"
+          assert np.isfinite(stems).all(), "the output has NaN or infinite values"
+          recon = stems[0].sum(axis=0)
+          error = np.linalg.norm(recon - mix[0]) / np.linalg.norm(mix[0])
+          print(f"sum of the stems against the input: relative difference {error:.3f}")
+          print("stem levels (rms):", [round(float(np.sqrt((s ** 2).mean())), 4) for s in stems[0]])
+          PYEOF2
+          python /tmp/check_stems.py /tmp/stems/htdemucs.onnx 4
+          python /tmp/check_stems.py /tmp/stems/htdemucs_6s.onnx 6
+          gh release view stem-models -R "$R" >/dev/null 2>&1 || gh release create stem-models -R "$R" --prerelease \
+            --title "Separation models" \
+            --notes "Demucs ONNX models for the Oxmo Separate screen (MIT). Not meant as a normal release."
+          gh release upload stem-models /tmp/stems/htdemucs.onnx /tmp/stems/htdemucs_6s.onnx -R "$R" --clobber
+          printf '\n\n%s\n' "Separation models checked and uploaded to the stem-models release. $LINKS" >> "$GITHUB_STEP_SUMMARY"
       - name: Get the licenses
         run: |
           L=app/src/main/assets/licenses.txt
@@ -668,6 +723,13 @@ jobs:
           add "AndroidX and Kotlin (Apache 2.0)" https://www.apache.org/licenses/LICENSE-2.0.txt
           cc() { printf '\n\n===== %s =====\n\n' "$1" >> $L; curl -fsSL "$2" >> $L || echo "Full text: $2" >> $L; }
           cc "CC BY 4.0 (Nomos models by Helaman)" https://creativecommons.org/licenses/by/4.0/legalcode.txt
+          cc "Demucs (MIT, Meta Platforms)" https://raw.githubusercontent.com/adefossez/demucs/main/LICENSE
+          cc "ONNX Runtime (MIT, Microsoft)" https://raw.githubusercontent.com/microsoft/onnxruntime/main/LICENSE
+          cat > app/src/main/assets/separate_credit.txt <<'CREDIT'
+          Music separation: HT-Demucs by Alexandre Defossez and Meta Platforms, MIT License (https://github.com/adefossez/demucs).
+          ONNX export of the models by StemSplit, MIT License (https://huggingface.co/StemSplitio/htdemucs-onnx).
+          Runs with ONNX Runtime by Microsoft, MIT License.
+          CREDIT
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -675,6 +737,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Add ONNX Runtime to the app (music separation)
+        run: |
+          python3 - <<'PYEOF3'
+          import re
+          path = "app/build.gradle.kts"
+          text = open(path).read()
+          dep = 'implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")'
+          if "onnxruntime-android" not in text:
+              match = re.search(r"^[ \t]*dependencies\s*\{", text, re.M)
+              if not match:
+                  raise SystemExit("no dependencies block found in app/build.gradle.kts")
+              text = text[:match.end()] + "\n    " + dep + text[match.end():]
+              open(path, "w").write(text)
+          print("ONNX Runtime line is in app/build.gradle.kts")
+          PYEOF3
+          grep -n "onnxruntime" app/build.gradle.kts
       - name: Build the app
         run: |
           set -o pipefail
