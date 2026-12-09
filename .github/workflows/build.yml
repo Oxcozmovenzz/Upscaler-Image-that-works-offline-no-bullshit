@@ -132,7 +132,7 @@ jobs:
           SLOTS = ("fast", "medium", "ultra", "heavy")  # heavy last: the slowest to try never delays the others
           SHOW_ORDER = ("fast", "medium", "heavy", "ultra")
           PER_MODEL_SECONDS = 600
-          PNNX_ARCHITECTURES = ("SPAN", "RealPLKSR")  # plain convolution networks that pnnx can trace safely
+          PNNX_ARCHITECTURES = ("SPAN", "RealPLKSR", "PLKSR")  # plain convolution networks that pnnx can trace safely
           EXPORT_SHAPES = ((64, 64), (96, 80))  # pnnx needs two sizes to keep the height and width free
           CHECK_SIZES = ((40, 40), (56, 72), (50, 66))  # the app tiles any size, so the result is checked at several
 
@@ -442,7 +442,7 @@ jobs:
               arch = info.architecture.name
               if arch != "ESRGAN":
                   if arch not in PNNX_ARCHITECTURES:
-                      sys.exit(f"{arch} models are not supported here (only ESRGAN, SPAN and RealPLKSR); transformer models such as "
+                      sys.exit(f"{arch} models are not supported here (only ESRGAN, SPAN and PLKSR); transformer models such as "
                                f"ATD cannot be converted for NCNN")
                   convert_pnnx(model, arch, slot, assets)
                   return
