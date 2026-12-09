@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         val shapes = findViewById<ShapesView>(R.id.shapes)
-        val preview = findViewById<ImageView>(R.id.preview)
+        val preview = findViewById<CompareView>(R.id.preview)
         val progress = findViewById<ProgressBar>(R.id.progress)
         val message = findViewById<TextView>(R.id.message)
         val group = findViewById<RadioGroup>(R.id.models)
@@ -37,6 +37,9 @@ class MainActivity : ComponentActivity() {
         val upscale = findViewById<View>(R.id.upscale)
         val cancel = findViewById<View>(R.id.cancel)
         val save = findViewById<View>(R.id.save)
+        val cropSelect = findViewById<View>(R.id.cropSelect)
+        val cropRun = findViewById<View>(R.id.cropRun)
+        val fullView = findViewById<View>(R.id.fullView)
 
         // Intro: "Oxmo" fades in over the black screen, then the animated shapes appear
         val intro = findViewById<View>(R.id.intro)
@@ -101,6 +104,13 @@ class MainActivity : ComponentActivity() {
         onTap(upscale) { model.upscale() }
         onTap(cancel) { model.cancel() }
         onTap(save) { model.save() }
+        onTap(cropSelect) { model.setView("select") }
+        onTap(cropRun) {
+            // in the "select" view the square under the frame is used; otherwise the last square (or the middle)
+            val square = if (model.state.value.view == "select") preview.frameRect() else null
+            model.cropTest(square)
+        }
+        onTap(fullView) { model.setView("full") }
         onTap(findViewById(R.id.menu)) { showMenu() }
         onTap(findViewById(R.id.kill)) {
             // Close the app completely: remove it from Recents and stop its process (and any work in it)
@@ -110,11 +120,20 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             model.state.collect { s ->
-                preview.setImageBitmap(s.preview ?: s.input)
+                val photo = s.input
+                val piece = s.cropIn
+                when {
+                    s.view == "crop" && piece != null -> preview.setContent(piece, s.cropOut, null, 0, null)
+                    s.view == "select" && photo != null ->
+                        preview.setContent(photo, null, null, UpscaleEngine.cropSize(photo.width, photo.height), s.cropRect)
+                    else -> preview.setContent(photo, s.preview, s.output, 0, null)
+                }
                 progress.progress = (s.progress * 100).toInt()
                 message.text = s.message ?: if (s.busy) {
                     "Working... ${(s.progress * 100).toInt()}%" + (if (s.device.isNotEmpty()) "  \u00B7  ${s.device}" else "") +
                         (if (s.eta.isNotEmpty()) "  \u00B7  ${s.eta}" else "")
+                } else if (s.view == "select" && s.input != null) {
+                    "Move the photo under the frame, pinch to zoom, then tap Test crop"
                 } else ""
                 shapes.setPaused(s.working)
                 if (s.working) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -123,7 +142,10 @@ class MainActivity : ComponentActivity() {
                 pick.isEnabled = !s.busy
                 upscale.isEnabled = !s.busy && s.input != null
                 cancel.isEnabled = s.busy
-                save.isEnabled = !s.busy && s.output != null && !s.saved
+                save.isEnabled = !s.busy && s.output != null && !s.saved && s.view != "crop"
+                cropSelect.isEnabled = !s.busy && s.input != null && s.view != "select"
+                cropRun.isEnabled = !s.busy && s.input != null
+                fullView.isEnabled = !s.busy && s.input != null && s.view != "full"
             }
         }
     }
@@ -213,9 +235,11 @@ class MainActivity : ComponentActivity() {
                 "Fast" + status("fast") + "\n" + called("Fast") + "Quickest.\n\n" +
                 "Medium" + status("medium") + "\n" + called("Medium") + twoFiles + "Detailed photo result.\n\n" +
                 "Heavy" + status("heavy") + "\n" + called("Heavy") + "Photo restoration (noise, blur, compression).\n\n" +
-                "Ultra" + status("ultra") + "\n" + called("Ultra") + "Smooth, clean result.\n\n" +
-                "Medium, Heavy and Ultra run at about the same speed; Fast is quicker. " +
-                "Processing time depends on your phone and the image size.")
+                "Ultra" + status("ultra") + "\n" + called("Ultra") + "Photo restoration with a lighter network (RealPLKSR).\n\n" +
+                "Medium and Heavy run at about the same speed. Fast and Ultra use lighter networks, so they are usually quicker. " +
+                "Processing time depends on your phone and the image size.\n\n" +
+                "Tip: Select crop + Test crop upscales just a small square, so you can compare models and modes in seconds. " +
+                "On a result, drag the line to compare before and after, and pinch to zoom.")
         }
         dialog.setContentView(sheet)
         dialog.window?.apply {

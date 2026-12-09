@@ -3,6 +3,7 @@ package com.oxvenzz.upscaleroffs
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -21,7 +22,11 @@ data class UpscaleState(
     val device: String = "",
     val eta: String = "",
     val saved: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    val view: String = "full",    // full, select (choose the crop square) or crop (crop test result)
+    val cropIn: Bitmap? = null,   // the square that was cut out for the crop test
+    val cropOut: Bitmap? = null,  // its 4x result
+    val cropRect: Rect? = null    // where that square is in the photo
 )
 
 /** One way of running: which chips to use and how big the pieces are. */
@@ -35,6 +40,7 @@ object UpscaleEngine {
     @Volatile var mode = "auto"  // auto, hybrid (CPU+GPU), gpu or cpu
     @Volatile var autoSave = true
     @Volatile var format = "safetensors" // which file the Medium model comes from: safetensors or pth
+    private const val CROP_SIDE = 256
     @Volatile var visible = true // is the app on screen?
     @Volatile var focused = true // does the app window have focus? (false during Home, Recents, notification panel)
     @Volatile private var cancelled = false
@@ -76,7 +82,7 @@ object UpscaleEngine {
 
     /** The model files to load: "medium_pth" when the .pth version is chosen and is in this build. */
     private fun assetFor(context: Context, slot: String): String {
-        if (format != "pth") return slot
+        if (slot != "medium" || format != "pth") return slot
         val installed = context.assets.list("")?.toSet() ?: emptySet()
         return if ("${slot}_pth.param" in installed) "${slot}_pth" else slot
     }
@@ -152,6 +158,80 @@ object UpscaleEngine {
         else -> "~${(seconds / 60).toInt() + 1} min left"
     }
 
+    /** What one pass over a photo gave back. */
+    private class Outcome(val result: Int, val device: String, val tuneMs: Long, val loadMs: Long)
+
+    /** Upscales src into dst with the chosen mode. The full run and the crop test both use it. */
+    private fun pipeline(context: Context, name: String, src: Bitmap, dst: Bitmap): Outcome {
+        var tuneMs = 0L
+        var loadMs = 0L
+        var tuned = 0
+        val cores = NativeUpscaler.cpuCores().coerceAtLeast(1)
+        var result = 2
+        var device = "CPU"
+        for (attempt in buildAttempts(context, src.width, src.height)) {
+            if (attempt.cpu && tuned == 0) {
+                val t0 = SystemClock.elapsedRealtime()
+                tuned = tunedThreads(context)
+                tuneMs += SystemClock.elapsedRealtime() - t0
+                update { copy(message = null) }
+                if (cancelled) break
+            }
+            val l0 = SystemClock.elapsedRealtime()
+            val mask = ensureLoaded(context, name, attempt.gpu, attempt.cpu)
+            loadMs += SystemClock.elapsedRealtime() - l0
+            val useGpu = attempt.gpu && (mask and 2) != 0
+            val useCpu = attempt.cpu && (mask and 1) != 0
+            if (attempt.gpu && !useGpu) continue // no usable graphics chip: a later CPU attempt follows
+            if (!useGpu && !useCpu) continue
+            // the graphics chip needs one processor thread to feed it
+            val threads = if (useGpu) minOf(tuned, maxOf(1, cores - 1)) else tuned
+            device = when {
+                useGpu && useCpu -> "CPU+GPU"
+                useGpu -> "GPU"
+                else -> "CPU"
+            }
+            update { copy(progress = 0f, device = device, eta = "") }
+            val runStart = SystemClock.elapsedRealtime()
+            var lastDone = -1
+            var lastUi = 0L
+            var awaySince = 0L
+            result = NativeUpscaler.process(src, dst, { done, total ->
+                val now = SystemClock.elapsedRealtime()
+                if (done != lastDone || now - lastUi >= 1000) {
+                    lastDone = done
+                    lastUi = now
+                    val left = if (done > 0) (now - runStart) / 1000.0 * (total - done) / done else -1.0
+                    update { copy(progress = done.toFloat() / total,
+                        eta = if (left >= 0) etaText(left) else eta) }
+                }
+                if (useGpu) {
+                    // The graphics chip also draws the screen. While you are away (Home, Back,
+                    // Recents, notification panel) it is left alone so the phone stays smooth.
+                    // With the processor also working, the processor simply carries on.
+                    NativeUpscaler.setGpuPaused(!focused)
+                    if (!useCpu) {
+                        if (!focused) {
+                            if (awaySince == 0L) {
+                                awaySince = now
+                                update { copy(message = "Paused while you are away. Come back to continue.") }
+                            } else if (now - awaySince > 20 * 60 * 1000L) {
+                                cancelled = true // away for 20 minutes: give up
+                            }
+                        } else if (awaySince != 0L) {
+                            awaySince = 0L
+                            update { copy(message = null) }
+                        }
+                    }
+                }
+                !cancelled
+            }, attempt.tile, threads, useGpu, useCpu)
+            NativeUpscaler.setGpuPaused(false)
+            if (result != 2) break
+        }
+        return Outcome(result, device, tuneMs, loadMs)
+    }
+
     /** Runs on its own thread, at normal priority, using every core. */
     fun run(context: Context) {
         val src = _state.value.input ?: return
@@ -159,79 +239,18 @@ object UpscaleEngine {
         val name = assetFor(context, model)
         cancelled = false
         update { copy(busy = true, working = true, progress = 0f, output = null, preview = null,
-            message = null, device = "", eta = "", saved = false) }
+            message = null, device = "", eta = "", saved = false, view = "full") }
         try {
             val dst = Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
             val start = SystemClock.elapsedRealtime()
-            var tuneMs = 0L
-            var tuned = 0
-            val cores = NativeUpscaler.cpuCores().coerceAtLeast(1)
-            var result = 2
-            var device = "CPU"
-            for (attempt in buildAttempts(context, src.width, src.height)) {
-                if (attempt.cpu && tuned == 0) {
-                    val t0 = SystemClock.elapsedRealtime()
-                    tuned = tunedThreads(context)
-                    tuneMs += SystemClock.elapsedRealtime() - t0
-                    update { copy(message = null) }
-                    if (cancelled) break
-                }
-                val mask = ensureLoaded(context, name, attempt.gpu, attempt.cpu)
-                val useGpu = attempt.gpu && (mask and 2) != 0
-                val useCpu = attempt.cpu && (mask and 1) != 0
-                if (attempt.gpu && !useGpu) continue // no usable graphics chip: a later CPU attempt follows
-                if (!useGpu && !useCpu) continue
-                // the graphics chip needs one processor thread to feed it
-                val threads = if (useGpu) minOf(tuned, maxOf(1, cores - 1)) else tuned
-                device = when {
-                    useGpu && useCpu -> "CPU+GPU"
-                    useGpu -> "GPU"
-                    else -> "CPU"
-                }
-                update { copy(progress = 0f, device = device, eta = "") }
-                val runStart = SystemClock.elapsedRealtime()
-                var lastDone = -1
-                var lastUi = 0L
-                var awaySince = 0L
-                result = NativeUpscaler.process(src, dst, { done, total ->
-                    val now = SystemClock.elapsedRealtime()
-                    if (done != lastDone || now - lastUi >= 1000) {
-                        lastDone = done
-                        lastUi = now
-                        val left = if (done > 0) (now - runStart) / 1000.0 * (total - done) / done else -1.0
-                        update { copy(progress = done.toFloat() / total,
-                            eta = if (left >= 0) etaText(left) else eta) }
-                    }
-                    if (useGpu) {
-                        // The graphics chip also draws the screen. While you are away (Home, Back,
-                        // Recents, notification panel) it is left alone so the phone stays smooth.
-                        // With the processor also working, the processor simply carries on.
-                        NativeUpscaler.setGpuPaused(!focused)
-                        if (!useCpu) {
-                            if (!focused) {
-                                if (awaySince == 0L) {
-                                    awaySince = now
-                                    update { copy(message = "Paused while you are away. Come back to continue.") }
-                                } else if (now - awaySince > 20 * 60 * 1000L) {
-                                    cancelled = true // away for 20 minutes: give up
-                                }
-                            } else if (awaySince != 0L) {
-                                awaySince = 0L
-                                update { copy(message = null) }
-                            }
-                        }
-                    }
-                    !cancelled
-                }, attempt.tile, threads, useGpu, useCpu)
-                NativeUpscaler.setGpuPaused(false)
-                if (result != 2) break
-            }
-            if (cancelled || result == 1) {
+            val out = pipeline(context, name, src, dst)
+            if (cancelled || out.result == 1) {
                 update { copy(message = "Cancelled") }
                 return
             }
-            check(result == 0) { "Upscaling failed" }
-            val seconds = (SystemClock.elapsedRealtime() - start - tuneMs) / 1000.0
+            check(out.result == 0) { "Upscaling failed" }
+            val device = out.device
+            val seconds = (SystemClock.elapsedRealtime() - start - out.tuneMs) / 1000.0
             var message = String.format("Done in %.1f s on %s", seconds, device)
 
             // a small copy for the screen: drawing a huge bitmap is slow and hogs memory
@@ -260,6 +279,58 @@ object UpscaleEngine {
             update { copy(busy = false, working = false, eta = "") }
             lock.unlock()
         }
+    }
+
+    /** Side of the crop test square in photo pixels (smaller for a photo smaller than this). */
+    fun cropSize(width: Int, height: Int): Int = minOf(CROP_SIDE, width, height)
+
+    /**
+     * Upscales only a small square of the photo with the chosen model, so models and modes can be
+     * compared in seconds. [wanted] is the square to use (null = the middle of the photo, or the
+     * same square as the last test). The full result and the saved files are not touched.
+     */
+    fun runCrop(context: Context, wanted: Rect?) {
+        val src = _state.value.input ?: return
+        if (!lock.tryLock()) return
+        val name = assetFor(context, model)
+        cancelled = false
+        try {
+            val size = cropSize(src.width, src.height)
+            val old = _state.value
+            val at = wanted ?: old.cropRect
+            val x = (at?.left ?: ((src.width - size) / 2)).coerceIn(0, src.width - size)
+            val y = (at?.top ?: ((src.height - size) / 2)).coerceIn(0, src.height - size)
+            val rect = Rect(x, y, x + size, y + size)
+            // the same square again keeps the same bitmap, so the zoom on screen is kept
+            val piece = old.cropIn?.takeIf { old.cropRect == rect } ?: Bitmap.createBitmap(src, x, y, size, size)
+            update { copy(busy = true, working = true, progress = 0f, message = null, device = "", eta = "",
+                view = "crop", cropIn = piece, cropOut = null, cropRect = rect) }
+            val dst = Bitmap.createBitmap(size * 4, size * 4, Bitmap.Config.ARGB_8888)
+            val start = SystemClock.elapsedRealtime()
+            val out = pipeline(context, name, piece, dst)
+            if (cancelled || out.result == 1) {
+                update { copy(message = "Cancelled") }
+                return
+            }
+            check(out.result == 0) { "Upscaling failed" }
+            val seconds = (SystemClock.elapsedRealtime() - start - out.tuneMs - out.loadMs) / 1000.0
+            val label = model.substring(0, 1).uppercase() + model.substring(1) + if (name.endsWith("_pth")) " .pth" else ""
+            var message = String.format("Crop %d x %d · %s: %.1f s on %s", size, size, label, seconds, out.device)
+            if (out.loadMs >= 500) message += String.format(" (+%.1f s loading the model)", out.loadMs / 1000.0)
+            update { copy(cropOut = dst, device = out.device, eta = "", message = message) }
+        } catch (e: Throwable) {
+            update { copy(message = e.message ?: "Something went wrong") }
+        } finally {
+            NativeUpscaler.setGpuPaused(false)
+            update { copy(busy = false, working = false, eta = "") }
+            lock.unlock()
+        }
+    }
+
+    /** "full" (photo or full result), "select" (choose the crop square) or "crop" (crop test result). */
+    fun setView(view: String) {
+        if (_state.value.busy) return
+        update { copy(view = view, message = null) }
     }
 
     /**

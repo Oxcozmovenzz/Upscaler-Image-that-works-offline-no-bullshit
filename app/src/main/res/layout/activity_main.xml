@@ -29,7 +29,8 @@
                 android:background="@drawable/chip" android:text="☰  Menu"
                 android:textSize="15sp" android:textColor="#FFFFFF" />
         </LinearLayout>
-        <ImageView android:id="@+id/preview" android:layout_width="match_parent"
+        <com.oxvenzz.upscaleroffs.CompareView android:id="@+id/preview"
+            android:layout_width="match_parent"
             android:layout_height="0dp" android:layout_weight="1" />
         <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -71,6 +72,24 @@
             android:layout_height="52dp" android:layout_marginTop="8dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:text="Upscale 4x" />
+        <LinearLayout android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/cropSelect" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:layout_marginTop="8dp"
+            android:layout_marginEnd="4dp" android:textSize="12sp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Select crop" />
+        <Button android:id="@+id/cropRun" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:layout_marginTop="8dp"
+            android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:textSize="12sp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Test crop" />
+        <Button android:id="@+id/fullView" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:layout_marginTop="8dp"
+            android:layout_marginStart="4dp" android:textSize="12sp"
+            android:background="@drawable/btn" android:textColor="#FFFFFF"
+            android:text="Full photo" />
+        </LinearLayout>
         <LinearLayout android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="horizontal">
         <Button android:id="@+id/cancel" android:layout_width="0dp" android:layout_weight="1"
