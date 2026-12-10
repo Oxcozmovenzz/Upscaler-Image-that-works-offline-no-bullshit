@@ -10,26 +10,29 @@ import java.io.RandomAccessFile
 object OnnxHeader {
     private const val NOT_ONNX = "this does not look like an ONNX model file"
 
-    /** Shape of the first graph output; -1 marks a size that is not fixed. */
-    fun outputShape(file: File): LongArray {
+    /** Shapes of all graph outputs, in order; -1 marks a size that is not fixed. */
+    fun outputShapes(file: File): List<LongArray> {
+        val shapes = ArrayList<LongArray>()
         RandomAccessFile(file, "r").use { raf ->
-            var shape: LongArray? = null
+            var graphFound = false
             scan(raf, 0L, raf.length()) { field, start, end ->
                 if (field == 7) { // ModelProto.graph
+                    graphFound = true
                     scan(raf, start, end) { f, s, e ->
-                        if (f == 12) { // GraphProto.output (first one)
+                        if (f == 12) { // GraphProto.output
                             val bytes = ByteArray((e - s).toInt())
                             raf.seek(s)
                             raf.readFully(bytes)
-                            shape = shapeOf(bytes)
-                            true
-                        } else false
+                            shapes.add(shapeOf(bytes))
+                        }
+                        false
                     }
                     true
                 } else false
             }
-            return requireNotNull(shape) { "no output found in the model" }
+            require(graphFound) { NOT_ONNX }
         }
+        return shapes
     }
 
     private fun varint(raf: RandomAccessFile): Long {

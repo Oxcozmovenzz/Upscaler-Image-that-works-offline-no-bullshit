@@ -92,12 +92,12 @@ object SeparateEngine {
 
     /** Reads the shape of the model: input (1, 2, samples), output (1, stems, 2, samples). */
     private fun inspect(session: OrtSession): ModelInfo {
-        val input = session.inputInfo.entries.first()
-        val output = session.outputInfo.entries.first()
+        fun rank(info: ai.onnxruntime.NodeInfo) = (info.info as? TensorInfo)?.shape?.size ?: 0
+        val input = requireNotNull(session.inputInfo.entries.firstOrNull { rank(it.value) == 3 }) { "the model has no (1, 2, samples) input" }
+        val output = requireNotNull(session.outputInfo.entries.firstOrNull { rank(it.value) == 4 }) { "the model has no stems output" }
         val inShape = (input.value.info as TensorInfo).shape
         val outShape = (output.value.info as TensorInfo).shape
-        require(inShape.size == 3 && outShape.size == 4 && outShape[2] == 2L) { "this is not a Demucs stereo model" }
-        require(outShape[1] > 0) { "the number of stems is not fixed in this model" }
+        require(outShape[2] == 2L && outShape[1] > 0) { "this is not a Demucs stereo model" }
         val seg = if (inShape[2] > 0) inShape[2].toInt() else 343980
         return ModelInfo(outShape[1].toInt(), seg, input.key, output.key)
     }
@@ -137,8 +137,10 @@ object SeparateEngine {
             check(copied > 20_000_000L) { "that file is too small to be a Demucs model" }
             update { copy(progress = 1f, message = "Checking the model...") }
             // Only the header is read (no weights are loaded), so this needs almost no memory
-            val shape = OnnxHeader.outputShape(tmp)
-            require(shape.size == 4 && shape[0] == 1L && shape[2] == 2L && shape[1] > 0) { "this is not a Demucs stereo model" }
+            val shapes = OnnxHeader.outputShapes(tmp)
+            val shape = shapes.firstOrNull { it.size == 4 && it[2] == 2L && it[1] > 0 }
+                ?: throw IllegalArgumentException("this is not a Demucs stereo model. Its outputs: " +
+                    shapes.joinToString("; ") { it.joinToString(",", "[", "]") }.ifEmpty { "none" })
             val stems = shape[1].toInt()
             require(stems == 4 || stems == 6) { "it has $stems stems; only 4-stem and 6-stem models work" }
             val target = modelFile(context, stems == 6)
