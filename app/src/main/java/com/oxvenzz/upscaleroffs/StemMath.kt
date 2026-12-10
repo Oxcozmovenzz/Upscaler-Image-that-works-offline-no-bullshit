@@ -90,6 +90,20 @@ object StemMath {
         return out
     }
 
+    /**
+     * Which slot a model file belongs to (true = 6 stems, false = 4 stems). The stem count stated in the file wins;
+     * exports that leave it open (-1) are told apart by file name, then by the mode chosen on the screen.
+     */
+    fun isSixStemModel(statedStems: Long, fileName: String, defaultSix: Boolean): Boolean = when {
+        statedStems == 6L -> true
+        statedStems == 4L -> false
+        statedStems > 0 -> throw IllegalArgumentException("it has $statedStems stems; only 4-stem and 6-stem models work")
+        fileName.contains("6s", ignoreCase = true) || fileName.contains("6_stem", ignoreCase = true) ||
+            fileName.contains("6stem", ignoreCase = true) -> true
+        fileName.contains("htdemucs", ignoreCase = true) -> false
+        else -> defaultSix
+    }
+
     /** Float sample (-1..1) to 16-bit. */
     fun toPcm16(v: Float): Int = (v * 32767f).roundToInt().coerceIn(-32768, 32767)
 }

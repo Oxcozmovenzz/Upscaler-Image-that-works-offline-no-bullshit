@@ -90,20 +90,26 @@ object SeparateEngine {
 
     private class ModelInfo(val stems: Int, val seg: Int, val input: String, val output: String)
 
-    /** Reads the shape of the model: input (1, 2, samples), output (1, stems, 2, samples). */
-    private fun inspect(session: OrtSession): ModelInfo {
+    /**
+     * Reads what the model states about its input (1, 2, samples) and output (1, stems, 2, samples).
+     * Some exports leave every size open; then 7.8 s pieces (343980 samples) and the stem count of the
+     * chosen mode are used, and the first result is checked against them while running.
+     */
+    private fun inspect(session: OrtSession, six: Boolean): ModelInfo {
         fun rank(info: ai.onnxruntime.NodeInfo) = (info.info as? TensorInfo)?.shape?.size ?: 0
-        val input = requireNotNull(session.inputInfo.entries.firstOrNull { rank(it.value) == 3 }) { "the model has no (1, 2, samples) input" }
-        val output = requireNotNull(session.outputInfo.entries.firstOrNull { rank(it.value) == 4 }) { "the model has no stems output" }
-        val inShape = (input.value.info as TensorInfo).shape
-        val outShape = (output.value.info as TensorInfo).shape
-        require(outShape[2] == 2L && outShape[1] > 0) { "this is not a Demucs stereo model" }
-        val seg = if (inShape[2] > 0) inShape[2].toInt() else 343980
-        return ModelInfo(outShape[1].toInt(), seg, input.key, output.key)
+        val input = session.inputInfo.entries.firstOrNull { rank(it.value) == 3 } ?: session.inputInfo.entries.first()
+        val output = session.outputInfo.entries.firstOrNull { rank(it.value) == 4 } ?: session.outputInfo.entries.first()
+        val inShape = (input.value.info as? TensorInfo)?.shape ?: LongArray(0)
+        val outShape = (output.value.info as? TensorInfo)?.shape ?: LongArray(0)
+        val expected = if (six) 6 else 4
+        val stems = if (outShape.size == 4 && outShape[1] > 0) outShape[1].toInt() else expected
+        require(stems == expected) { "this model gives $stems stems, but $expected-stem mode is selected" }
+        val seg = if (inShape.size == 3 && inShape[2] > 0) inShape[2].toInt() else 343980
+        return ModelInfo(stems, seg, input.key, output.key)
     }
 
     /** Copies a model file from the phone into the app, checks it, and files it as the 4-stem or 6-stem model. */
-    fun importModel(context: Context, uri: Uri) {
+    fun importModel(context: Context, uri: Uri, defaultSix: Boolean) {
         if (_state.value.busy) return
         update { copy(busy = true, working = false, progress = 0f, eta = "", message = "Copying the model...") }
         CrashLog.stage(context, "copying a model file")
@@ -113,6 +119,10 @@ object SeparateEngine {
             var total = 0L
             context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst() && !c.isNull(0)) total = c.getLong(0)
+            }
+            var fileName = ""
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) fileName = c.getString(0) ?: ""
             }
             var copied = 0L
             context.contentResolver.openInputStream(uri).use { input ->
@@ -138,16 +148,18 @@ object SeparateEngine {
             update { copy(progress = 1f, message = "Checking the model...") }
             // Only the header is read (no weights are loaded), so this needs almost no memory
             val shapes = OnnxHeader.outputShapes(tmp)
-            val shape = shapes.firstOrNull { it.size == 4 && it[2] == 2L && it[1] > 0 }
-                ?: throw IllegalArgumentException("this is not a Demucs stereo model. Its outputs: " +
-                    shapes.joinToString("; ") { it.joinToString(",", "[", "]") }.ifEmpty { "none" })
-            val stems = shape[1].toInt()
-            require(stems == 4 || stems == 6) { "it has $stems stems; only 4-stem and 6-stem models work" }
-            val target = modelFile(context, stems == 6)
+            val listed = shapes.joinToString("; ") { it.joinToString(",", "[", "]") }.ifEmpty { "none" }
+            val shape = shapes.firstOrNull { it.size == 4 }
+                ?: throw IllegalArgumentException("this is not a Demucs model. Its outputs: $listed")
+            require(shape[2] == 2L || shape[2] < 0) { "this is not a stereo model. Its outputs: $listed" }
+            // Some exports leave the stem count open ([-1,-1,-1,-1]); then the file name decides, then the chosen mode
+            val six = StemMath.isSixStemModel(shape[1], fileName, defaultSix)
+            val stems = if (six) 6 else 4
+            val target = modelFile(context, six)
             target.delete()
             check(tmp.renameTo(target)) { "could not store the model" }
             CrashLog.stage(context, "")
-            update { copy(busy = false, progress = 0f, message = "$stems-stem model is ready", modelsChanged = modelsChanged + 1) }
+            update { copy(busy = false, progress = 0f, message = "$stems-stem model is ready" + (if (fileName.isNotEmpty()) " ($fileName)" else ""), modelsChanged = modelsChanged + 1) }
         } catch (e: Throwable) {
             tmp.delete()
             CrashLog.stage(context, "")
@@ -247,7 +259,7 @@ object SeparateEngine {
                 }
             }
             env.createSession(file.absolutePath, options).use { session ->
-                val info = inspect(session)
+                val info = inspect(session, six)
                 val seg = info.seg
                 val stems = info.stems
                 val names = if (stems == 6) NAMES_6 else NAMES_4
@@ -297,7 +309,13 @@ object SeparateEngine {
                         inBuffer.rewind()
                         OnnxTensor.createTensor(env, inBuffer, longArrayOf(1, 2, seg.toLong())).use { tensor ->
                             session.run(mapOf(info.input to tensor)).use { result ->
-                                val data = (result.get(0) as OnnxTensor).floatBuffer
+                                val produced = result.get(0) as OnnxTensor
+                                val shape = produced.info.shape
+                                require(shape.size == 4 && shape[1] == stems.toLong() && shape[2] == 2L && shape[3] == seg.toLong()) {
+                                    "the model returned ${shape.joinToString(",", "[", "]")} instead of [1,$stems,2,$seg]; " +
+                                        "import the matching ${stems}-stem model"
+                                }
+                                val data = produced.floatBuffer
                                 data.rewind()
                                 data.get(output, 0, stems * 2 * seg)
                             }

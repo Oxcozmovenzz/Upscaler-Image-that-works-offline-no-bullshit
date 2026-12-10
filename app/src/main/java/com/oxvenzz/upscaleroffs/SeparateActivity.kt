@@ -40,7 +40,8 @@ class SeparateActivity : ComponentActivity() {
     private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         CrashLog.stage(this@SeparateActivity, "")
         if (uri != null) {
-            Thread { SeparateEngine.importModel(applicationContext, uri) }.also { it.name = "import-model" }.start()
+            val selectedSix = this@SeparateActivity.getSharedPreferences("settings", MODE_PRIVATE).getBoolean("sepSix", false)
+            Thread { SeparateEngine.importModel(applicationContext, uri, selectedSix) }.also { it.name = "import-model" }.start()
         }
     }
 
