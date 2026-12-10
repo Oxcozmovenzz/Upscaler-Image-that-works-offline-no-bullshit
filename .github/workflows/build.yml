@@ -45,11 +45,6 @@ jobs:
         run: |
           D=app/src/main/assets
           mkdir -p $D
-          gh release download v0.2.5.0 -R xinntao/Real-ESRGAN -p 'realesrgan-ncnn-vulkan-*-ubuntu.zip' -O /tmp/esrgan.zip
-          unzip -q /tmp/esrgan.zip -d /tmp/esrgan
-          for e in param bin; do
-            find /tmp/esrgan -name "realesrgan-x4plus.$e" -exec cp {} $D/heavy.$e \;
-          done
           echo "Fast model: realesr-general-x4v3 from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause), converted to NCNN format." > $D/model_credit.txt
           if gh release download models -R ${{ github.repository }} -p '*.param' -O /tmp/own.param &&
              gh release download models -R ${{ github.repository }} -p '*.bin' -O /tmp/own.bin; then
@@ -57,10 +52,7 @@ jobs:
             cp /tmp/own.bin $D/heavy.bin
             echo "Heavy model: custom NCNN model from the models release" >> $D/model_credit.txt
             echo "Heavy model: yours, from the models release" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Heavy model: realesrgan-x4plus from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause)" >> $D/model_credit.txt
           fi
-          for m in heavy; do test -s $D/$m.param && test -s $D/$m.bin; done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -135,7 +127,7 @@ jobs:
           EXPORT_SHAPES = ((64, 64), (96, 80))  # pnnx needs two sizes to keep the height and width free
           CHECK_SIZES = ((40, 40), (56, 72), (50, 66))  # the app tiles any size, so the result is checked at several
 
-          BUILT_IN = {"fast": "built-in realesr-general-x4v3", "heavy": "built-in realesrgan-x4plus"}
+          BUILT_IN = {"fast": "built-in realesr-general-x4v3"}
 
           CC_BY = "https://creativecommons.org/licenses/by/4.0/"
           CREDITS = {
