@@ -45,6 +45,7 @@ jobs:
         run: |
           D=app/src/main/assets
           mkdir -p $D
+          rm -f $D/*.param $D/*.bin   # no old model file can slip into the app
           echo "Fast model: realesr-general-x4v3 from Real-ESRGAN by Xintao Wang et al. (BSD 3-Clause), converted to NCNN format." > $D/model_credit.txt
           if gh release download models -R ${{ github.repository }} -p '*.param' -O /tmp/own.param &&
              gh release download models -R ${{ github.repository }} -p '*.bin' -O /tmp/own.bin; then
@@ -721,6 +722,14 @@ jobs:
           ONNX export of the models by StemSplit, MIT License (https://huggingface.co/StemSplitio/htdemucs-onnx).
           Runs with ONNX Runtime by Microsoft, MIT License.
           CREDIT
+      - name: Show what goes into the app
+        run: |
+          {
+            echo '### Model files in the app'
+            echo '~~~'
+            ls -lh app/src/main/assets | sed 1d
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
