@@ -234,11 +234,14 @@ class MainActivity : ComponentActivity() {
             val twoFiles = if ("medium_pth.param" in installed)
                 "Two files of this model: .safetensors and .pth (choose in the menu).\n" else ""
             show("Models",
-                "Fast" + status("fast") + "\n" + called("Fast") + "Quickest.\n\n" +
-                "Medium" + status("medium") + "\n" + called("Medium") + twoFiles + "Detailed photo result.\n\n" +
-                "Heavy" + status("heavy") + "\n" + called("Heavy") + "Photo restoration (noise, blur, compression).\n\n" +
-                "Ultra" + status("ultra") + "\n" + called("Ultra") + "Photo restoration with a lighter network (RealPLKSR).\n\n" +
-                "Medium and Heavy run at about the same speed. Fast and Ultra use lighter networks, so they are usually quicker. " +
+                "Fast" + status("fast") + "\n" + called("Fast") +
+                    "Clean, natural upscaling for good-quality photos. Best when the picture is already sharp and has little noise.\n\n" +
+                "Medium" + status("medium") + "\n" + called("Medium") + twoFiles +
+                    "Detailed photo result. Handles JPEG compression and slight blur, so saved or shared photos come out cleaner.\n\n" +
+                "Heavy" + status("heavy") + "\n" + called("Heavy") +
+                    "Photo restoration. Cleans up noise, lens blur and JPEG/WebP compression, so photos from the web or messengers look clearer.\n\n" +
+                "Ultra" + status("ultra") + "\n" + called("Ultra") +
+                    "Photo restoration like Heavy: removes noise, lens blur and JPEG/WebP compression, and is also trained on downscaled, low-resolution images.\n\n" +
                 "Processing time depends on your phone and the image size.\n\n" +
                 "Tip: Select crop + Test crop upscales just a small square, so you can compare models and modes in seconds. " +
                 "On a result, drag the line to compare before and after, and pinch to zoom.")

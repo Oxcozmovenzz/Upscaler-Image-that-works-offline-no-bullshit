@@ -47,7 +47,7 @@
             android:layout_height="92dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
             android:textSize="18sp" android:textAllCaps="false"
-            android:text="Upscale photos\n4x, with your own models" />
+            android:text="Upscale photos\nsharper detail, cleaner pictures" />
         <Button android:id="@+id/openSeparate" android:layout_width="match_parent"
             android:layout_height="92dp" android:layout_marginTop="12dp"
             android:background="@drawable/btn" android:textColor="#FFFFFF"
